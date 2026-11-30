@@ -139,6 +139,8 @@
   html {
     @apply antialiased;
     text-rendering: optimizeLegibility;
+    /* No rubber-band at the page edges: on macOS it drags the sticky site bar and the post cover along. */
+    overscroll-behavior-y: none;
   }
   ::selection {
     @apply bg-foreground text-background;
@@ -262,4 +264,32 @@
 .prose :where(p, li):not(:where(.not-prose *)) {
   text-align: justify;
   hyphens: auto;
+}
+
+/* Chart series for the lens-blur post: amber is the disc, blue the Gaussian / Kawase reference (CVD-validated per theme). */
+:root {
+  --series-disc: #d97706;
+  --series-gauss: #2563eb;
+}
+.dark {
+  --series-disc: #d97706;
+  --series-gauss: #3b82f6;
+}
+
+/* Display math never pushes past the column: long formulas scroll inside it. */
+.prose .katex-display {
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding-block: 0.25em;
+}
+
+/*
+ * A code block that soft-wraps like an editor (```lang wrap): lines break only at the <wbr> the
+ * Shiki transformer puts after punctuation, never inside an identifier or a number.
+ */
+.prose pre.code-wrap,
+.prose pre.code-wrap code {
+  white-space: pre-wrap;
+  word-break: normal;
+  overflow-wrap: normal;
 }

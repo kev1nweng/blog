@@ -56,7 +56,7 @@ export default function EncodingPitfall({ n, lang = 'zh' }: { n?: number; lang?:
 						<Swatch v={wrong} label={en ? 'Bilinear: average first' : '双线性：先平均'} />
 					</div>
 				</div>
-				<p className="text-center font-mono text-xs text-muted-foreground tabular-nums">{en ? 'Working-space energy loss' : '工作空间能量损失'} {(loss * 100).toFixed(1)}%</p>
+				<p className="text-center font-mono text-xs text-muted-foreground tabular-nums">{en ? 'Working-space brightness loss' : '工作空间亮度损失'} {(loss * 100).toFixed(1)}%</p>
 				<div className="grid gap-x-8 gap-y-5 border-t pt-4 sm:grid-cols-2">
 					<Control label={<>{en ? 'Texel' : '纹素'} <Tex>c_1</Tex></>} value={a} min={0} max={1} step={0.01} onChange={setA} format={(v) => v.toFixed(2)} />
 					<Control label={<>{en ? 'Texel' : '纹素'} <Tex>c_2</Tex></>} value={b} min={0} max={1} step={0.01} onChange={setB} format={(v) => v.toFixed(2)} />

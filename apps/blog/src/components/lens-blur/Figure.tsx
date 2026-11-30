@@ -10,7 +10,7 @@ export type Lang = 'zh' | 'en';
 export function Figure({ n, caption, children, className, lang = 'zh' }: { n?: number | string; caption?: ReactNode; children: ReactNode; className?: string; lang?: Lang }) {
 	return (
 		<figure className={cn('not-prose my-10 flex flex-col gap-3', className)}>
-			<div className="overflow-hidden rounded-3xl bg-card p-4 ring-1 ring-foreground/8 sm:p-6 dark:ring-foreground/12">{children}</div>
+			<div className="overflow-hidden rounded-(--fig-r) bg-card p-(--fig-p) ring-1 [--fig-p:1rem] [--fig-r:1.5rem] sm:[--fig-p:1.5rem] sm:[--fig-r:2rem] ring-foreground/8 dark:ring-foreground/12">{children}</div>
 			{caption && (
 				<figcaption className="px-1 text-sm leading-relaxed text-pretty text-muted-foreground">
 					{n !== undefined && <span className="font-medium text-foreground">{lang === 'en' ? `Figure ${n}. ` : `图 ${n}　`}</span>}

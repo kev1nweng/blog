@@ -145,7 +145,7 @@ export default function LensBlurDemo({ n, lang = 'zh' }: { n?: number; lang?: La
 					</ToggleGroup>
 				</div>
 
-				<div className="relative overflow-hidden rounded-2xl bg-black">
+				<div className="relative overflow-hidden rounded-[calc(var(--fig-r)-var(--fig-p))] bg-black">
 					{error ? (
 						<p className="flex aspect-[4/3] items-center justify-center p-6 text-center text-sm text-white/70">
 							{en ? `This browser does not support WebGL2, so the demo cannot run (${error}).` : `此浏览器不支持 WebGL2，无法运行演示（${error}）。`}

@@ -81,13 +81,13 @@ export default function HighlightFigure({ n, lang = 'zh' }: { n?: number; lang?:
 			caption={
 				en ? (
 					<>
-						Left: the expansion from a stored value <Tex>c</Tex> into the working space, <Tex>{'E(c) = c^2 / (1 - b\\,c^2)'}</Tex>; white maps to <Tex>{'1/(1-b)'}</Tex>. Right: a scanline through the centre of a saturated street lamp (radius {SPOT} px) after a disc blur of radius {R} px. Averaging encoded values dilutes the lamp’s energy into a grey haze over the background; <Tex>{'\\gamma = 2'}</Tex> linearisation alone does a little better; only with the inverse tone map does the lamp carry enough energy to hold up a bright, flat-topped highlight against the background. Current peak {peak.toFixed(2)}.
+						Left: the expansion from a stored value <Tex>c</Tex> into the working space, <Tex>{'E(c) = c^2 / (1 - b\\,c^2)'}</Tex>; white maps to <Tex>{'1/(1-b)'}</Tex>. Right: a scanline through the centre of a saturated street lamp (radius {SPOT} px) after a disc blur of radius {R} px. Averaging encoded values dilutes the lamp’s brightness into a grey haze over the background; <Tex>{'\\gamma = 2'}</Tex> linearisation alone does a little better; only with the inverse tone map does the lamp carry enough weight to hold up a bright, flat-topped highlight against the background. Current peak {peak.toFixed(2)}.
 					</>
 				) : (
 				<>
 					左：存储值 <Tex>c</Tex> 到工作空间的展开 <Tex>{'E(c) = c^2 / (1 - b\\,c^2)'}</Tex>，白点被映射到 <Tex>{'1/(1-b)'}</Tex>。右：一盏饱和的路灯（半径 {SPOT}
-					px）经半径 {R} px 的圆盘模糊后，过灯心的扫描线。直接平均编码值时灯的能量被背景稀释成一团灰雾；只做 <Tex>{'\\gamma = 2'}</Tex>{' '}
-					线性化稍好；加上逆色调映射，灯的能量才足以在背景上撑起一个明亮的平顶光斑。当前峰值 {peak.toFixed(2)}。
+					px）经半径 {R} px 的圆盘模糊后，过灯心的扫描线。直接平均编码值时灯的亮度被背景稀释成一团灰雾；只做 <Tex>{'\\gamma = 2'}</Tex>{' '}
+					线性化稍好；加上逆色调映射，灯的亮度才足以在背景上撑起一个明亮的平顶光斑。当前峰值 {peak.toFixed(2)}。
 				</>
 				)
 			}

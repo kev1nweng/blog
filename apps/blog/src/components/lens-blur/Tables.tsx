@@ -83,7 +83,7 @@ function Stage({ title, sub, accent }: { title: string; sub: string; accent?: bo
 	return (
 		<div
 			className={
-				'flex min-w-0 flex-1 flex-col gap-1 rounded-2xl px-3 py-2.5 ring-1 ' +
+				'flex min-w-0 flex-1 flex-col gap-1 rounded-[calc(var(--fig-r)-var(--fig-p))] px-3 py-2.5 ring-1 ' +
 				(accent ? 'bg-[color-mix(in_oklch,var(--series-disc)_12%,transparent)] ring-[color-mix(in_oklch,var(--series-disc)_45%,transparent)]' : 'bg-muted/60 ring-foreground/8')
 			}
 		>

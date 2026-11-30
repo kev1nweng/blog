@@ -66,12 +66,12 @@ export default function SamplingPattern({ n, lang = 'zh' }: { n?: number; lang?:
 			caption={
 				en ? (
 					<>
-						Sampling layouts at the gather level. The grid is texels at 1/<Tex>f</Tex> resolution; the circle is the defocus disc of radius <Tex>r</Tex>. The 32 samples of the sparse spiral badly undersample the disc. The dense layout reads every texel inside the disc, one 2×2 quad (already averaged in HDR space) per read, shaded by its coverage weight; four quads fully inside the smallest disc merge into one 4×4 block with a bit-identical result. The last tab is the SurfaceFlinger version: quads of the same colour are at the same distance from the centre and share one weight.
+						Sampling layouts at the gather level. The grid is texels at 1/<Tex>f</Tex> resolution; the circle is the defocus disc of radius <Tex>r</Tex>. The 32 samples of the sparse spiral badly undersample the disc. The dense layout reads every texel inside the disc, one 2×2 quad (already averaged in HDR space) per read, shaded by its coverage weight; four quads fully inside the smallest disc merge into one 4×4 block, equivalent in exact arithmetic to reading them one by one (the block map adds one 8-bit quantisation, so rounding may differ). The last tab is the SurfaceFlinger version: quads of the same colour are at the same distance from the centre and share one weight.
 					</>
 				) : (
 				<>
 					聚集级上的采样布局，网格为 1/<Tex>f</Tex> 分辨率的纹素，圆为半径 <Tex>r</Tex> 的离焦圆盘。稀疏螺旋的 32 个样本相对盘面严重欠采样；稠密布局读取盘内每个纹素，每次读一个已在 HDR
-					空间预平均的 2×2 子块，颜色深浅为覆盖率权重；被最小圆盘完全覆盖的四个子块可合并为一个 4×4 块，结果逐位相同。最后一栏是 SurfaceFlinger 版本：同色子块到圆心距离相同，共享一个权重。
+					空间预平均的 2×2 子块，颜色深浅为覆盖率权重；被最小圆盘完全覆盖的四个子块可合并为一个 4×4 块，在实数运算下与逐子块读取等价（块图多一次 8 位量化，舍入可能不同）。最后一栏是 SurfaceFlinger 版本：同色子块到圆心距离相同，共享一个权重。
 				</>
 				)
 			}

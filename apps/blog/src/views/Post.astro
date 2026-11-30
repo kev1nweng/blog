@@ -35,8 +35,11 @@ for (const h of toc) {
 const alternates: Partial<Record<Locale, string>> = { [locale]: postUrl(post) };
 for (const tr of translations) alternates[postLocale(tr)] = postUrl(tr);
 const translation = translations[0];
-const { title, description, pubDate, updatedDate, tags, cover } = post.data;
-const shareImage = cover ? (await getImage({ src: cover, width: 1200, format: 'jpg' })).src : undefined;
+const { title, description, pubDate, updatedDate, tags, cover, coverAlt } = post.data;
+// Printed under the title, so a paper copy says where it came from.
+const canonical = new URL(postUrl(post), Astro.site).href;
+const share = cover ? await getImage({ src: cover, width: 1200, format: 'jpg' }) : undefined;
+const shareImage = share && { src: share.src, alt: coverAlt, width: Number(share.attributes.width), height: Number(share.attributes.height) };
 const fab = [buttonVariants({ variant: 'outline', size: 'icon-lg' }), 'rounded-full bg-background/80 shadow-lg backdrop-blur-lg transition-[opacity,translate,background-color]'];
 const neighbours = [
 	{ post: newer, label: text.newer, side: 'start' },
@@ -46,16 +49,16 @@ const neighbours = [
 
 <Base title={title} description={description} alternates={alternates} article={{ published: pubDate, modified: updatedDate, tags }} image={shareImage}>
 	<article
-		class:list={['grid grid-cols-[minmax(0,1fr)] gap-x-16 pt-16 md:pt-24', hasToc && 'lg:grid-cols-[minmax(0,1fr)_14rem]']}
+		class:list={['grid grid-cols-[minmax(0,1fr)] gap-x-16 pt-16 md:pt-24 print:block print:pt-0', hasToc && 'lg:grid-cols-[minmax(0,1fr)_14rem]']}
 	>
-		<header class="relative isolate col-span-full flex flex-col gap-6 pb-12">
+		<header class="relative isolate col-span-full flex flex-col gap-6 pb-12 print:gap-3 print:pb-6">
 			{
 				/*
 				 * The cover sits behind the header and up under the site bar, up to 25% past the content width on each side but never past the viewport.
 				 * It fills the height at its own aspect ratio, centred, with its sides fading out; the overlay fades it into the page.
 				 */
 				cover && (
-					<div aria-hidden="true" class="pointer-events-none absolute inset-x-[max(-25%,calc(50%-50vw))] -top-32 bottom-0 -z-10 flex justify-center md:-top-40">
+					<div aria-hidden="true" class="pointer-events-none absolute inset-x-[max(-25%,calc(50%-50vw))] print:hidden -top-32 bottom-0 -z-10 flex justify-center md:-top-40">
 						<Image
 							src={cover}
 							alt=""
@@ -82,11 +85,12 @@ const neighbours = [
 					)
 				}
 			</div>
-			<h1 class="max-w-5xl text-4xl font-semibold tracking-tighter text-balance sm:text-6xl">{title}</h1>
-			<p class="max-w-3xl text-xl text-pretty text-muted-foreground">{description}</p>
+			<h1 class="max-w-5xl text-4xl font-semibold tracking-tighter text-balance sm:text-6xl print:text-[22pt]">{title}</h1>
+			<p class="max-w-3xl text-xl text-pretty text-muted-foreground print:max-w-none print:text-[11pt]">{description}</p>
+			<p class="hidden text-sm text-muted-foreground print:block">{canonical}</p>
 			{
 				(tags.length > 0 || translation) && (
-					<div class="flex flex-wrap items-center gap-2">
+					<div class="flex flex-wrap items-center gap-2 print:hidden">
 						{tags.map((tag) => (
 							<a href={tagUrl(tag, locale)} class={badgeVariants({ variant: 'secondary' })}>
 								{tag}
@@ -108,13 +112,13 @@ const neighbours = [
 
 		<Separator className="col-span-full" />
 
-		<div class:list={['prose min-w-0 pt-12 prose-lg prose-headings:font-semibold', hasToc ? 'max-w-3xl' : 'max-w-none']}>
+		<div class:list={['prose min-w-0 pt-12 prose-lg prose-headings:font-semibold print:max-w-none print:pt-6', hasToc ? 'max-w-3xl' : 'max-w-none']}>
 			<Content />
 		</div>
 
 		{
 			hasToc && (
-				<aside class="hidden pt-12 lg:block">
+				<aside class="hidden pt-12 lg:block print:hidden">
 					<nav class="sticky top-28 flex max-h-[calc(100dvh-8rem)] flex-col gap-3 overflow-y-auto overscroll-contain pb-8 text-sm scroll-fade no-scrollbar" aria-label={text.onThisPage}>
 						<p class="font-medium">{text.onThisPage}</p>
 						<Outline sections={sections} />
@@ -131,7 +135,7 @@ const neighbours = [
 		 * so does tapping the backdrop or pressing Escape.
 		 */
 	}
-	<div class="fixed right-4 bottom-[max(1rem,env(safe-area-inset-bottom))] z-30 flex flex-col items-center gap-3">
+	<div class="fixed right-4 bottom-[max(1rem,env(safe-area-inset-bottom))] z-30 flex flex-col items-center gap-3 print:hidden">
 		<button
 			type="button"
 			data-to-top
@@ -155,7 +159,7 @@ const neighbours = [
 				<dialog
 					data-outline
 					aria-label={text.onThisPage}
-					class="outline-sheet mx-auto mt-auto mb-0 max-h-[75dvh] w-full max-w-xl overflow-y-auto overscroll-contain rounded-t-3xl border bg-background p-0 text-foreground shadow-2xl lg:hidden"
+					class="outline-sheet print:hidden mx-auto mt-auto mb-0 max-h-[75dvh] w-full max-w-xl overflow-y-auto overscroll-contain rounded-t-3xl border bg-background p-0 text-foreground shadow-2xl lg:hidden"
 				>
 					<div class="sticky top-0 flex items-center justify-between border-b bg-background/90 px-6 py-3 backdrop-blur-lg">
 						<p class="text-sm font-medium">{text.onThisPage}</p>
@@ -173,7 +177,7 @@ const neighbours = [
 
 	{
 		(newer || older) && (
-			<nav class="mt-24 grid gap-4 sm:grid-cols-2">
+			<nav class="mt-24 grid gap-4 sm:grid-cols-2 print:hidden">
 				{neighbours.map(({ post: p, label, side }) =>
 					p ? (
 						<a

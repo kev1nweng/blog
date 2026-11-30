@@ -47,7 +47,7 @@ export function Control({
 				<span className="text-muted-foreground">{label}</span>
 				<span className="font-mono text-xs tabular-nums">{format(value)}</span>
 			</span>
-			<Slider value={value} min={min} max={max} step={step} onValueChange={(v) => onChange(Array.isArray(v) ? v[0] : v)} />
+			<Slider className="print:hidden" value={value} min={min} max={max} step={step} onValueChange={(v) => onChange(Array.isArray(v) ? v[0] : v)} />
 		</label>
 	);
 }

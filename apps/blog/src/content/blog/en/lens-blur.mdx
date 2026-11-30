@@ -25,7 +25,7 @@ It is worth stating the scope up front. Real-time circular defocus has a long re
 
 Below is a WebGL2 port of the Lab version, mathematically identical to the one discussed in the text. I suggest starting with the "light tree" image and dragging the divider to compare how the two blurs treat point lights.
 
-<LensBlurDemo client:visible n={1} lang="en" />
+<LensBlurDemo client:idle n={1} lang="en" />
 
 ## Algorithm overview
 
@@ -89,7 +89,7 @@ $$
 \sigma^2 = \frac{1}{\pi R^2}\int_{\lVert\mathbf{x}\rVert\le R} x^2\,\mathrm{d}\mathbf{x} = \frac{R^2}{4}.
 $$
 
-<KernelProfile client:visible n={2} lang="en" />
+<KernelProfile client:idle n={2} lang="en" />
 
 Specifically for Dual Kawase (Bjørge, SIGGRAPH 2015)<sup>3</sup>: a downsampling pass halves the resolution and reads 5 times per output, with a centre weight of $$\tfrac12$$ and $$\tfrac18$$ for each of the four diagonals; an upsampling pass doubles the resolution and reads 8 times, $$\tfrac1{12}$$ for each of the 4 axial points and $$\tfrac16$$ for each of the 4 diagonal points. With an offset of $$o$$ texels,
 
@@ -129,7 +129,7 @@ $$
 
 In the shadows, $$s \to 0$$, the step tends to zero, for the same reason that sRGB storage concentrates code values in the dark end; at pure white ($$b = 0.6$$) the step is about $$0.049$$, roughly 2% of the value $$2.5$$ there. In other words, compressing back into encoded space is itself a sensible non-uniform quantisation, whose cost is concentrated at the highlight end where differences are invisible anyway.
 
-<HighlightFigure client:visible n={3} lang="en" />
+<HighlightFigure client:idle n={3} lang="en" />
 
 ## Dense disc sampling
 
@@ -224,7 +224,7 @@ Two boundary cases. When the radius is below about 0.2 texels, no texel centre f
 
 Four adjacent sub-blocks are merged into a block when all of them lie **entirely** inside the smallest disc (which, without chromatic aberration, is the disc itself). The block origin must lie on a lattice of spacing 4, and there are four choices of lattice phase, $$(o_x, o_y) \in \{0, 2\}^2$$, each yielding a different number of mergeable blocks. Layout generation tries all four, keeps the one with the fewest total taps (remaining sub-blocks plus blocks), and then sorts taps in row-major order to favour the texture cache. Because only texels with coverage exactly 1 are merged, a block's weight is exactly the sum of its 16 texels, and in exact arithmetic the result is **algebraically equivalent** to reading sub-block by sub-block. Algebraic equivalence is not bitwise identity, however: the block map $$B$$ is obtained by averaging $$Q$$ once more, which adds another $$E^{-1}$$ compression, 8-bit quantisation and $$E$$ expansion, and the shader accumulates in half precision, so the rounding paths differ and the two implementations may disagree in the last few bits. Going further to $$8\times8$$ blocks was also tried: at $$R = 40$$ it only brings 64 taps down to 61, at the cost of an extra prefiltering pass, which is not worth it.
 
-<SamplingPattern client:visible n={4} lang="en" />
+<SamplingPattern client:idle n={4} lang="en" />
 
 ### A nonlinear trap
 
@@ -236,7 +236,7 @@ $$
 
 so the wrong order systematically biases the average in $$E$$ space low, darkening the image, and the stronger the contrast, the larger the bias. Worse, when the tap coordinates are misaligned with the texture by a periodic half-texel offset, odd and even columns lose different amounts, and vertical stripes with a period of 16 px appear in the image. The fix is to fold the $$2\times2$$ average into the prefilter: each texel is expanded in $$E$$ space before averaging, and the gather reads only at **texel centres**, bypassing hardware interpolation altogether. The same principle applies to the later SurfaceFlinger version.
 
-<EncodingPitfall client:visible n={5} lang="en" />
+<EncodingPitfall client:idle n={5} lang="en" />
 
 ### Cubic B-spline upsampling
 
@@ -302,7 +302,7 @@ Once correctness was settled, the first version took 2.51 ms at $$R = 40$$, abou
 
 Also tested or evaluated but not adopted: hexagonal bokeh (Frostbite-style<sup>6</sup> three skewed 1D box filters; the shape is wrong), complex separable circular kernels (Garcia 2017<sup>7</sup>; intermediate results contain negative values and require floating-point buffers, while SurfaceFlinger's intermediate surfaces are only 8-bit), placing $$R = 40$$ at level 1/8 (about 0.9–1.1 ms in total, faster than Kawase, but the bokeh is visibly soft), fp16 linear textures (only about 6% faster, at double the bandwidth), and half-precision arithmetic (about 3%; the gather is bound by texture reads, not arithmetic).
 
-<PerfChart client:visible n={6} lang="en" />
+<PerfChart client:idle n={6} lang="en" />
 
 The final pipeline at $$R = 40$$ takes about 1.15 ms, against 1.20 ms for Dual Kawase in the same measurement run: the two are on par. For reference, a textbook brute-force convolution at full resolution reads about 5000 times per pixel; at the same read throughput, a single pass would take about 0.4 s, roughly 350 times slower than our method.
 

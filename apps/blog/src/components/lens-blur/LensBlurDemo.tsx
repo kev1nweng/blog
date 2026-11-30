@@ -120,7 +120,7 @@ export default function LensBlurDemo({ n, lang = 'zh' }: { n?: number; lang?: La
 			}
 		>
 			<div className="flex flex-col gap-5">
-				<div className="flex flex-wrap items-center justify-between gap-3">
+				<div className="flex flex-wrap items-center justify-between gap-3 print:hidden">
 					<Tabs value={image} onValueChange={(v) => setImage(v as ImageKey)}>
 						<TabsList>
 							{Object.entries(IMAGES).map(([k, v]) => (
@@ -174,7 +174,7 @@ export default function LensBlurDemo({ n, lang = 'zh' }: { n?: number; lang?: La
 					<Control label={en ? 'Axial CA κ' : '轴向色差 κ'} value={ca} min={0} max={0.2} step={0.01} onChange={setCa} format={(v) => v.toFixed(2)} />
 				</div>
 
-				<div className="flex flex-wrap items-center justify-between gap-3 border-t pt-4 text-xs text-muted-foreground">
+				<div className="flex flex-wrap items-center justify-between gap-3 border-t pt-4 text-xs text-muted-foreground print:hidden">
 					<Button variant="outline" size="sm" onClick={() => setPlaying((p) => !p)}>
 						{playing ? <PauseIcon /> : <PlayIcon />}
 						{en ? (playing ? 'Stop focus pull' : 'Loop focus pull') : playing ? '停止拉焦' : '拉焦循环'}

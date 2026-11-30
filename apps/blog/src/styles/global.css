@@ -357,3 +357,84 @@ html:has(.outline-sheet[open]) {
 			calc(100% - var(--scroll-fade-reveal, calc(var(--spacing) * 24))) 100%;
 	}
 }
+
+/*
+ * Printing. Paper is always light: the theme script drops `.dark` for the duration of a print (see BaseHead).
+ * Site chrome (bar, outline, floating buttons, neighbours, footer) is hidden in the markup with `print:hidden`;
+ * what follows sizes the page, numbers it, and keeps blocks from splitting awkwardly across pages.
+ */
+@page {
+  size: A4;
+  margin: 18mm 16mm 20mm;
+
+  @bottom-center {
+    content: counter(page) ' / ' counter(pages);
+    font-family: 'Inter Variable', 'PingFang SC', sans-serif;
+    font-size: 8pt;
+    color: #8a8f94;
+  }
+}
+
+@media print {
+  html {
+    /* Every size is in rem, so this scales the page: prose-lg body text comes out at about 10.5pt. */
+    font-size: 9.5pt;
+    /* Keep the light backgrounds of code, figures and tables; they are what separates them from the text. */
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
+  }
+  body {
+    min-height: 0;
+  }
+  .page {
+    max-width: none;
+    padding-inline: 0;
+  }
+
+  /* Headings stay with what follows them; short blocks stay whole; no one- or two-line stubs. */
+  .prose :where(h2, h3, h4) {
+    break-after: avoid-page;
+    break-inside: avoid;
+  }
+  .prose :where(p, li) {
+    orphans: 3;
+    widows: 3;
+  }
+  .prose :where(figure, img, blockquote, .katex-display, tr) {
+    break-inside: avoid;
+  }
+  .prose :where(thead) {
+    display: table-header-group;
+  }
+
+  /* Nothing can scroll on paper: wide content wraps instead. */
+  .prose .katex-display {
+    overflow: visible;
+  }
+  .prose table {
+    display: table;
+    overflow: visible;
+  }
+  .prose pre.astro-code,
+  .prose pre.astro-code code {
+    overflow: visible;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+  .prose pre.astro-code {
+    @apply rounded-lg text-[0.75rem];
+  }
+  /* A 100-line listing cannot stay on one page; let it run on, but not leave a lone line behind. */
+  .prose pre.astro-code {
+    orphans: 4;
+    widows: 4;
+  }
+
+  /* External links print their address, since it cannot be clicked. */
+  .prose :where(a[href^='http']):not(:where(.not-prose *))::after {
+    content: ' <' attr(href) '>';
+    font-size: 0.8em;
+    color: var(--muted-foreground);
+    overflow-wrap: anywhere;
+  }
+}

@@ -13,7 +13,7 @@ const tags = getTags(await getPosts(locale));
 const alternates = Object.fromEntries(locales.map((l) => [l, localize('/tags/', l)]));
 ---
 
-<Base title={text.tags} description={text.tags} alternates={alternates}>
+<Base title={text.tags} description={text.tagsDescription} alternates={alternates}>
 	<h1 class="pt-20 pb-16 text-6xl font-semibold tracking-tighter sm:text-8xl md:pt-32">{text.tags}</h1>
 	{
 		tags.length === 0 ? (

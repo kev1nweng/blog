@@ -21,10 +21,12 @@ const latest = (await getPosts(locale)).slice(0, 5);
 const alternates = Object.fromEntries(locales.map((l) => [l, localize('/', l)]));
 const link = (href: string, label: string) =>
 	`<a href="${href}" class="font-medium text-foreground underline decoration-foreground/30 underline-offset-4 transition-colors hover:decoration-foreground">${label}</a>`;
+// The introduction, as plain text, says more to search engines than the one-line tagline.
+const description = text.intro.replace('{aldine}', 'Aldine Labs').replace('{pine}', 'Pine');
 const intro = text.intro.replace('{aldine}', link(LINKS.aldine, 'Aldine Labs')).replace('{pine}', link(LINKS.pine[locale], 'Pine'));
 ---
 
-<Base title={text.siteTitle} description={text.siteDescription} alternates={alternates}>
+<Base title={text.siteTitle} description={description} alternates={alternates}>
 	<section class="flex flex-col items-start gap-8 pt-20 pb-20 md:pt-32 md:pb-28">
 		<h1 class="font-serif text-6xl font-semibold tracking-tighter text-balance sm:text-8xl">{text.siteDescription}</h1>
 		<p class="text-lg leading-relaxed text-pretty text-muted-foreground" set:html={intro} />

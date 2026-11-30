@@ -14,7 +14,7 @@ const posts = await getPosts(locale);
 const alternates = Object.fromEntries(locales.map((l) => [l, localize('/posts/', l)]));
 ---
 
-<Base title={text.posts} description={text.siteDescription} alternates={alternates}>
+<Base title={text.posts} description={text.postsDescription} alternates={alternates}>
 	<section class="flex flex-col gap-6 pt-20 pb-16 md:pt-32">
 		<h1 class="text-6xl font-semibold tracking-tighter sm:text-8xl">{text.posts}</h1>
 		<p class="text-muted-foreground">{text.postCount(posts.length)}</p>

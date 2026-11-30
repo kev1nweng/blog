@@ -152,7 +152,7 @@ export class LensBlurGL {
 	h = 0;
 
 	constructor(private canvas: HTMLCanvasElement) {
-		const gl = canvas.getContext('webgl2', { antialias: false, premultipliedAlpha: false, preserveDrawingBuffer: false });
+		const gl = canvas.getContext('webgl2', { antialias: false, premultipliedAlpha: false, preserveDrawingBuffer: true });
 		if (!gl) throw new Error('WebGL2 unavailable');
 		this.gl = gl;
 		this.vao = gl.createVertexArray()!;

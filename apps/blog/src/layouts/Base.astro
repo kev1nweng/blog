@@ -1,5 +1,5 @@
 ---
-import BaseHead from '@/components/BaseHead.astro';
+import BaseHead, { type ShareImage } from '@/components/BaseHead.astro';
 import Footer from '@/components/Footer.astro';
 import Header from '@/components/Header.astro';
 import { languageTag, localeFromUrl, type Locale } from '@/i18n';
@@ -9,7 +9,7 @@ interface Props {
 	description: string;
 	alternates?: Partial<Record<Locale, string>>;
 	article?: { published: Date; modified?: Date; tags: string[] };
-	image?: string;
+	image?: ShareImage;
 	noindex?: boolean;
 }
 

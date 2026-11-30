@@ -1,0 +1,455 @@
+---
+title: "Lens-Defocus Blur at the Cost of Dual Kawase"
+description: "Most system frosted-glass effects are built on Dual Kawase, whose iterated small kernels converge to a Gaussian and smear highlights into a milky haze. The method described here replaces iteration with a single dense disc gather, preserves highlight energy in HDR space, and uses pyramid prefiltering, constant offsets, 4×4 block merging and symmetric unrolling to bring the cost down to the level of Dual Kawase. It finally runs inside Android's SurfaceFlinger as a binary patch."
+pubDate: 2026-11-30
+tags: [Graphics, Shaders, Android]
+cover: ../../../assets/posts/lens-blur/cover.jpg
+coverAlt: A dusk sky with clouds defocused into soft patches of colour, grading from grey-blue at the top to coral pink below; a moon in sharp focus in the upper right corner.
+---
+
+import LensBlurDemo from '@/components/lens-blur/LensBlurDemo';
+import KernelProfile from '@/components/lens-blur/KernelProfile';
+import HighlightFigure from '@/components/lens-blur/HighlightFigure';
+import SamplingPattern from '@/components/lens-blur/SamplingPattern';
+import EncodingPitfall from '@/components/lens-blur/EncodingPitfall';
+import PerfChart from '@/components/lens-blur/PerfChart';
+import { CaTable, SfBenchTable, SfPipeline } from '@/components/lens-blur/Tables';
+
+The "frosted glass" material of mobile operating systems is almost always built on the same family of algorithms. Android's window compositor, SurfaceFlinger, uses a variant of Dual Kawase blur by default (`KawaseBlurDualFilterV2`): the image is first reduced to a low resolution, a small kernel with only a handful of taps is applied repeatedly, and the result is then upsampled level by level. It is extremely cheap, but the output has an instantly recognisable "milky" look: highlights are flattened, edges have no shape, and the whole picture appears to sit behind a layer of fog.
+
+The defocus blur discussed in this article pursues a different goal: rather than imitating fog, it imitates **lens defocus**. The point spread function of an out-of-focus lens is a flat-topped disc, so point lights in the scene spread into crisp-edged discs of light (bokeh), and when the radius varies continuously the image takes on the look of a photographic rack focus. There is only one design constraint: **on a mobile GPU, the cost must be comparable to Dual Kawase**.
+
+The algorithm was developed in two stages. The first took place in a debug page built into an Android app, referred to below as the **Lab**: it fills the screen with a test photograph, implements the entire pipeline pass by pass in AGSL (Android's runtime shading language, a dialect of Skia's shading language SkSL), allows the radius to be dragged and the algorithm switched in real time, and ships with an OpenGL ES timing harness. The Lab imposes no system-level constraints, and the algorithm settled into its "ideal form" there. The second stage ported it into SurfaceFlinger, where it had to compromise with the existing pipeline structure; this is covered in the second half of the article.
+
+Below is a WebGL2 port of the Lab version, mathematically identical to the one discussed in the text. I suggest starting with the "light tree" image and dragging the divider to compare how the two blurs treat point lights.
+
+<LensBlurDemo client:visible n={1} lang="en" />
+
+## Algorithm overview
+
+We first give the complete procedure; the sections that follow explain why each step is done the way it is. Let the full-resolution image be $$P_0$$ (8-bit, gamma-encoded) and the target disc radius be $$R$$ pixels. Each frame is computed in five steps:
+
+1. **Choosing the level.** From $$R$$, determine the resolution level $$1/f$$ at which the gather takes place ($$f$$ a power of two); the disc radius at that level is $$r = R/f$$ texels. At the same time, the CPU generates the sampling layout (the offset and type of each tap) and the weights of the three channels.
+2. **Pyramid prefiltering.** Starting from $$P_0$$, halve the resolution $$\log_2 f$$ times, each level taking the HDR average of $$2\times2$$ texels, to obtain $$P_m$$ ($$m = \log_2 f$$).
+3. **Two average maps.** At level $$1/f$$, compute two further maps of the same size: the sub-block map $$Q$$ (each texel is the HDR average of a $$2\times2$$ neighbourhood) and the block map $$B$$ (the HDR average of a $$4\times4$$ neighbourhood).
+4. **Disc gather.** For each output texel at level $$1/f$$, read from $$Q$$ or $$B$$ one tap at a time according to the layout, and sum with coverage weights in HDR space.
+5. **Upsampling and compositing.** Upsample the gather result back to full resolution with a cubic B-spline; for very small radii, additionally blend it with the original image in proportion.
+
+All intermediate results are stored at 8 bits: before storing they are compressed back to encoded space with $$E^{-1}$$, and after reading they are immediately expanded with $$E$$, so "HDR" only ever exists in shader registers. The table below lists the size of each pass for $$R = 40$$ ($$f = 4$$, exact layout with 64 taps), with reads amortised over each full-resolution pixel:
+
+| Step | Output resolution | Reads per output | Per pixel (amortised) |
+| --- | --- | --- | --- |
+| Pyramid $$P_0 \to P_1$$ | 1/2 | 4 | 1 |
+| Pyramid $$P_1 \to P_2$$ | 1/4 | 4 | 1/4 |
+| Sub-block map $$Q$$ | 1/4 | 4 | 1/4 |
+| Block map $$B$$ | 1/4 | 4 | 1/4 |
+| Disc gather | 1/4 | 64 | 4 |
+| B-spline upsampling | 1 | 4 (bilinear) | 4 |
+| **Total** | | | **≈ 9.75** |
+
+For comparison, direct convolution at full resolution requires $$\pi R^2 \approx 5027$$ reads per pixel.
+
+## The problem: why Kawase looks "milky"
+
+### The defocus point spread function
+
+In the thin-lens model, a point at object distance $$d$$ forms, on an image plane focused at $$d_f$$, a circle of confusion with diameter
+
+$$
+c = A \, \frac{|d - d_f|}{d} \, \frac{f}{d_f - f},
+$$
+
+where $$A$$ is the aperture diameter and $$f$$ the focal length. Ignoring diffraction and aberrations, the point spread function (PSF) of a circular aperture is a uniform disc:
+
+$$
+h_R(\mathbf{x}) = \frac{1}{\pi R^2}\,\mathbf{1}\!\left[\lVert \mathbf{x} \rVert \le R\right].
+$$
+
+For a background plane at a single depth, the defocused image is simply the convolution of the linear radiance $$L$$ with $$h_R$$:
+
+$$
+I(\mathbf{x}) = (h_R * L)(\mathbf{x}) = \int_{\mathbb{R}^2} h_R(\mathbf{x} - \mathbf{y})\, L(\mathbf{y})\, \mathrm{d}\mathbf{y}.
+$$
+
+Two points matter here. First, the kernel is **flat-topped and hard-edged**. Second, the convolution acts on **linear radiance**, and a street lamp can be several orders of magnitude brighter than the wall around it; this is precisely why it can "spread out" into a bright disc.
+
+### Iterated small kernels and the central limit theorem
+
+The efficiency of Kawase-style methods comes from iteration: each pass reads only 5 to 9 samples, but after chaining several passes the overall equivalent kernel is the convolution of the per-pass small kernels,
+
+$$
+h_{\text{Kawase}} = k_1 * k_2 * \cdots * k_n .
+$$
+
+By the central limit theorem, repeated convolution of independent small kernels tends to a Gaussian as $$n$$ grows, with covariance equal to the sum of the individual covariances, $$\Sigma = \sum_i \Sigma_i$$. A Gaussian kernel has no flat top and no edge; its energy decays smoothly with radius, so a point light is smeared into a blurry glow. Figure 2 demonstrates this convergence using separable box kernels. For ease of comparison, all three curves have the same second moment as a disc of radius $$R$$, i.e. a per-axis variance of
+
+$$
+\sigma^2 = \frac{1}{\pi R^2}\int_{\lVert\mathbf{x}\rVert\le R} x^2\,\mathrm{d}\mathbf{x} = \frac{R^2}{4}.
+$$
+
+<KernelProfile client:visible n={2} lang="en" />
+
+Specifically for Dual Kawase (Bjørge, SIGGRAPH 2015): a downsampling pass halves the resolution and reads 5 times per output, with a centre weight of $$\tfrac12$$ and $$\tfrac18$$ for each of the four diagonals; an upsampling pass doubles the resolution and reads 8 times, $$\tfrac1{12}$$ for each of the 4 axial points and $$\tfrac16$$ for each of the 4 diagonal points. With an offset of $$o$$ texels,
+
+$$
+\begin{aligned}
+D(\mathbf{p}) &= \tfrac12\,S(2\mathbf{p}) + \tfrac18 \textstyle\sum_{\mathbf{s}\in\{\pm1\}^2} S(2\mathbf{p} + o\,\mathbf{s}), \\
+U(\mathbf{p}) &= \tfrac1{12} \textstyle\sum_{\mathbf{a}} S\big(\tfrac{\mathbf{p}}{2} + 2o\,\mathbf{a}\big) + \tfrac16 \textstyle\sum_{\mathbf{s}\in\{\pm1\}^2} S\big(\tfrac{\mathbf{p}}{2} + o\,\mathbf{s}\big),
+\end{aligned}
+$$
+
+where $$\mathbf{a}$$ ranges over the four axial unit vectors. Each read is itself a hardware bilinear interpolation, i.e. a small tent kernel. $$n$$ downsampling levels plus $$n$$ upsampling levels give a convolution of $$2n$$ small kernels, exactly the setting in which the central limit theorem applies; moreover, all averaging takes place in **encoded space**, a point we will return to later. For a fair comparison, the demo in Figure 1 matches the two methods by second moment: it measures the $$\sigma$$ of Dual Kawase on the impulse response for each level count and offset, takes the smallest number of levels that can achieve $$\sigma = R/2$$, and interpolates the offset within $$o \in [0, 1]$$.
+
+The first principle of our method is therefore: **perform a single disc convolution, without iteration**. The difficulty is that computing this convolution directly costs $$\pi R^2$$ reads per pixel; on a 1260×2800 screen with $$R = 40$$ that is about $$1.8\times10^{10}$$ reads, two to three orders of magnitude more than Dual Kawase. Everything that follows is about cutting this number down without changing the shape of the kernel.
+
+## Preserving highlights in HDR space
+
+Pixels on screen are gamma-encoded values clamped to $$[0,1]$$. A street lamp in the image is $$1.0$$ and a wall might be $$0.6$$: their encoded values differ by less than a factor of two, while their true radiances may differ by a factor of a hundred. Averaging the encoded values directly dilutes the lamp's energy rapidly into the surrounding pixels.
+
+When reading each sample, the algorithm first maps the stored value $$c$$ into an approximate "HDR working space":
+
+$$
+E(\mathbf{c}) = \frac{\mathbf{c}^{2}}{1 - b\,\max_k c_k^{2}}, \qquad
+E^{-1}(\mathbf{x}) = \sqrt{\frac{\mathbf{x}}{1 + b\,\max_k x_k}},
+$$
+
+where the square is a cheap approximation of the sRGB transfer function ($$\gamma \approx 2.2$$), the fractional part is an inverse Reinhard tone map that uses the channel maximum as luminance, and $$b \in [0,1)$$ controls the strength of highlight expansion. One can verify that $$E^{-1}(E(\mathbf{c})) = \mathbf{c}$$, and since all three channels share the same scale factor, hue is preserved. Pure white maps to $$1/(1-b)$$; with $$b = 0.6$$ this is $$2.5$$, i.e. a saturated pixel is treated as "at least 2.5 times brighter than white".
+
+All averaging is done in $$E$$ space, and results are compressed back with $$E^{-1}$$ before being stored in 8-bit textures. Intermediate results therefore need no floating-point buffers, which is fortunate, since SurfaceFlinger's intermediate surfaces are only 8-bit.
+
+Whether 8 bits are enough can be computed directly. Let the stored value be $$s \in [0,1]$$ with a quantisation step of $$1/255$$; the step in $$E$$ space is then
+
+$$
+\Delta x \approx \frac{\mathrm{d}E}{\mathrm{d}s}\cdot\frac{1}{255} = \frac{2s}{(1 - b s^2)^2}\cdot\frac{1}{255}.
+$$
+
+In the shadows, $$s \to 0$$, the step tends to zero, for the same reason that sRGB storage concentrates code values in the dark end; at pure white ($$b = 0.6$$) the step is about $$0.049$$, roughly 2% of the value $$2.5$$ there. In other words, compressing back into encoded space is itself a sensible non-uniform quantisation, whose cost is concentrated at the highlight end where differences are invisible anyway.
+
+<HighlightFigure client:visible n={3} lang="en" />
+
+## Dense disc sampling
+
+### Why sparse sampling fails
+
+The usual way to reduce cost is sparse sampling: place $$N$$ samples inside the disc along a golden-angle spiral (game engines commonly use $$N \approx 32$$),
+
+$$
+\mathbf{p}_i = R\sqrt{\frac{i + 1/2}{N}}\,\big(\cos i\varphi,\ \sin i\varphi\big), \quad \varphi = \pi(3 - \sqrt{5}).
+$$
+
+The mean spacing of the samples is about $$\Delta \approx R\sqrt{\pi/N}$$. For $$R = 40$$ and $$N = 32$$, $$\Delta \approx 12.5$$ px, far larger than the lamp itself. By the sampling theorem, all frequencies above $$1/(2\Delta)$$ alias: a small bright point is hit by only a scattered few samples, and the bokeh disc turns into a regular dot lattice. Adding a random per-pixel rotation trades the lattice for noise, but noise is just as conspicuous against a large blurred background. Our first implementation did exactly this, and we eventually abandoned the approach.
+
+### Reading every texel at reduced resolution
+
+The alternative is to guarantee that **every texel is read**, but to do so at a sufficiently low resolution. Suppose the gather is performed at level $$1/f$$, where the disc has radius $$r = R/f$$ texels. If each read additionally covers a $$2\times2$$ sub-block (quad), the number of reads is
+
+$$
+\underbrace{\frac{N_{\text{px}}}{f^2}}_{\text{output pixels}} \cdot \underbrace{\frac{\pi r^2}{4}}_{\text{reads per pixel}} = \frac{N_{\text{px}}\,\pi R^2}{4 f^4},
+$$
+
+a reduction by a factor of $$4f^4$$ relative to brute-force convolution.
+
+### Choosing the level
+
+The level is chosen automatically from the radius:
+
+$$
+f = \max\!\Big(4,\ 2^{\lfloor \log_2 (R / r_{\min}) \rfloor}\Big), \qquad r_{\min} = 8,
+$$
+
+and if the resulting layout exceeds 160 taps, $$f$$ is doubled. For $$R \ge 64$$ this keeps $$r \in [8, 16)$$. The lower bound is perceptual: with a radius below 8 texels the disc is rendered as a polygon with rounded corners ($$R = 40$$ at level 1/8 has only 5 texels, and even with B-spline upsampling the edge is visibly soft). The upper bound is about cost. The lower bound of 4 on $$f$$ comes from the other side: reads grow as $$R^2/f^4$$, level 1/4 is already cheap enough for $$R < 64$$, going one level finer would multiply the reads by 16, and at those radii the disc is only a few dozen pixels wide on screen anyway. The levels used in practice are therefore 1/4 for $$R < 64$$, 1/8 for $$64 \le R < 128$$, and 1/16 above that; the 160-tap limit has never been triggered in practice. (The demo in Figure 1 targets small 1200-pixel-wide images and does not impose the $$f \ge 4$$ lower bound, so at small radii it lands on finer levels.)
+
+When the radius crosses 64 or 128 the level switches and $$r$$ drops abruptly from about 16 to 8. Both sides describe a disc of the same radius $$R$$, so its size does not jump, but the width of the edge transition band (about one texel, i.e. $$f$$ pixels) doubles, and a slight jump in edge sharpness can be noticed during a slow rack focus. This is a known defect retained in the current implementation; it could be removed by cross-fading the results of the two levels, but this has not been done.
+
+At the other extreme, once the radius is smaller than a texel the disc loses its meaning. When compositing, the upsampled result is laid over the original image with
+
+$$
+\alpha = \operatorname{clamp}\!\left(\frac{R}{1.5f},\ 0,\ 1\right)
+$$
+
+so that with $$f = 4$$ it is fully opaque for $$R \ge 6$$, and as $$R \to 0$$ it falls back smoothly to the original image instead of switching abruptly between a 1/4-resolution blur and the original.
+
+### The pyramid, the sub-block map and the block map
+
+Every prefiltering step is "read four texel centres, expand, average, compress back". As a recurrence:
+
+$$
+\begin{aligned}
+P_{k+1}(\mathbf{p}) &= E^{-1}\!\Big(\tfrac14 \textstyle\sum_{\boldsymbol{\delta} \in \{0,1\}^2} E\big(P_k(2\mathbf{p} + \boldsymbol{\delta})\big)\Big), \qquad k = 0, \dots, m-1, \\
+Q(\mathbf{p}) &= E^{-1}\!\Big(\tfrac14 \textstyle\sum_{\boldsymbol{\delta} \in \{0,1\}^2} E\big(P_m(\mathbf{p} + \boldsymbol{\delta})\big)\Big), \\
+B(\mathbf{p}) &= E^{-1}\!\Big(\tfrac14 \textstyle\sum_{\boldsymbol{\delta} \in \{0,2\}^2} E\big(Q(\mathbf{p} + \boldsymbol{\delta})\big)\Big).
+\end{aligned}
+$$
+
+All three use the same shader with different scale and stride. When halving, the scale is 2 and the stride 1, so the reads land exactly on the centres of texels $$2\mathbf{p}$$ and $$2\mathbf{p}+1$$ of the previous level and every source pixel is read exactly once. For $$Q$$ the scale is 1 and the stride 1; it has the same size as $$P_m$$, and texel $$\mathbf{p}$$ holds the average of the $$2\times2$$ sub-block starting at $$\mathbf{p}$$. For $$B$$ the scale is 1 and the stride 2, and it reads $$Q$$, so it holds the average of the $$4\times4$$ block starting at $$\mathbf{p}$$.
+
+Ignoring 8-bit quantisation, the mean of means of equal-sized groups is still the mean, so $$P_m(\mathbf{p})$$ is exactly the HDR average of the full-resolution image over an $$f \times f$$ square. Note that $$Q$$ and $$B$$ **do not reduce resolution**: they are as large as $$P_m$$, and every texel position holds the average of the sub-block (block) starting there. This is what allows the gather to use the same set of offsets for every output position.
+
+### Disc-centre convention and coverage weights
+
+During the gather, the disc for output texel $$\mathbf{u}$$ is centred not at the centre of $$\mathbf{u}$$ but at the **corner** shared by $$\mathbf{u}$$ and $$\mathbf{u}+(1,1)$$. The reason is that sub-block offsets are always even: tap $$\mathbf{q} = 2(i, j)$$ covers texels $$\mathbf{u} + \mathbf{q} + \{0,1\}^2$$. With the centre on a corner, the sub-blocks tile the plane symmetrically about the centre and the layout has the 8-fold symmetry a disc should have; with the centre on a texel centre, the sub-block grid is offset by half a texel from the disc centre and the layout is asymmetric along each axis. The price is that the gather result as a whole is shifted by half a texel, which is simply subtracted from the coordinates during upsampling (see below).
+
+The disc edge is antialiased by texel coverage. Let the disc radius at this level be $$r$$ and the distance from the centre of texel $$\mathbf{t}$$ to the disc centre be $$d_{\mathbf{t}}$$; its coverage is approximated by a linear ramp one texel wide:
+
+$$
+c_{\mathbf{t}} = \operatorname{clamp}\!\Big(r + \tfrac12 - d_{\mathbf{t}},\ 0,\ 1\Big).
+$$
+
+For an axis-aligned straight edge this is exactly the area of a unit texel lying inside the edge; for a circle with a radius of several texels, the error due to curvature is small, and $$\sum_{\mathbf{t}} c_{\mathbf{t}} \approx \pi r^2$$. The weight of a sub-block or block is the sum of the coverages of the texels it contains:
+
+$$
+\begin{aligned}
+\hat{I}(\mathbf{u}) &= E^{-1}\!\Big(\textstyle\sum_{k} w_k\, E\big(S_k(\mathbf{u} + \mathbf{q}_k)\big)\Big), \qquad S_k \in \{Q, B\}, \\
+w_k &= \frac{1}{W} \textstyle\sum_{\mathbf{t} \in \mathbf{q}_k} c_{\mathbf{t}}, \qquad W = \textstyle\sum_k \sum_{\mathbf{t} \in \mathbf{q}_k} c_{\mathbf{t}}.
+\end{aligned}
+$$
+
+A fully covered block has weight $$16/W$$, a fully covered sub-block $$4/W$$, and edge sub-blocks lie between $$0$$ and $$4/W$$.
+
+This formulation is exact for fully covered sub-blocks and an approximation for **partially covered** sub-blocks on the edge: such a sub-block contributes $$\big(\sum_{\mathbf{t}} c_{\mathbf{t}}\big)\bar{X}$$, whereas the exact value is $$\sum_{\mathbf{t}} c_{\mathbf{t}} X_{\mathbf{t}}$$ (where $$X_{\mathbf{t}}$$ is the HDR value of a texel and $$\bar{X}$$ the sub-block mean). The difference is
+
+$$
+\sum_{\mathbf{t} \in \mathbf{q}} c_{\mathbf{t}} X_{\mathbf{t}} - \Big(\sum_{\mathbf{t} \in \mathbf{q}} c_{\mathbf{t}}\Big)\bar{X} = \sum_{\mathbf{t} \in \mathbf{q}} (c_{\mathbf{t}} - \bar{c})(X_{\mathbf{t}} - \bar{X}),
+$$
+
+i.e. the covariance between coverage and image content within the sub-block. It appears only in the outermost ring of sub-blocks, and is significant only when a bright point happens to fall where coverage varies within a sub-block; its effect amounts to slightly smoothing the bokeh edge at sub-block scale, without changing the total energy.
+
+Two boundary cases. When the radius is below about 0.2 texels, no texel centre falls inside the disc and $$W = 0$$; in that case the gather degenerates to the centre sub-block alone with weight 1 (without this, the image would flash black as $$R$$ approaches 0). Image borders are not tested explicitly: taps always land on texel centres, and the texture's clamp addressing mode repeats the edge pixels.
+
+### Selecting the 4×4 blocks
+
+Four adjacent sub-blocks are merged into a block when all of them lie **entirely** inside the smallest disc (which, without chromatic aberration, is the disc itself). The block origin must lie on a lattice of spacing 4, and there are four choices of lattice phase, $$(o_x, o_y) \in \{0, 2\}^2$$, each yielding a different number of mergeable blocks. Layout generation tries all four, keeps the one with the fewest total taps (remaining sub-blocks plus blocks), and then sorts taps in row-major order to favour the texture cache. Because only texels with coverage exactly 1 are merged, a block's weight is exactly the sum of its 16 texels, and the result is **bit-identical** to reading sub-block by sub-block; this is a purely algebraic optimisation. Going further to $$8\times8$$ blocks was also tried: at $$R = 40$$ it only brings 64 taps down to 61, at the cost of an extra prefiltering pass, which is not worth it.
+
+<SamplingPattern client:visible n={4} lang="en" />
+
+### A nonlinear trap
+
+Using the GPU's bilinear filtering to read the average of $$2\times2$$ texels in one fetch looks like a free optimisation, but it quietly corrupts the result. An 8-bit texture stores encoded values; the hardware interpolates first, in **encoded space**, and only afterwards does the shader expand the value into $$E$$ space, whereas the correct order is to expand first and then average. Since $$E$$ is convex, Jensen's inequality gives
+
+$$
+E\!\left(\frac{c_1 + c_2}{2}\right) \le \frac{E(c_1) + E(c_2)}{2},
+$$
+
+so the wrong order systematically loses energy, and the stronger the contrast, the more is lost. Worse, when the tap coordinates are misaligned with the texture by a periodic half-texel offset, odd and even columns lose different amounts, and vertical stripes with a period of 16 px appear in the image. The fix is to fold the $$2\times2$$ average into the prefilter: each texel is expanded in $$E$$ space before averaging, and the gather reads only at **texel centres**, bypassing hardware interpolation altogether. The same principle applies to the later SurfaceFlinger version.
+
+<EncodingPitfall client:visible n={5} lang="en" />
+
+### Cubic B-spline upsampling
+
+The gather result lives at level $$1/f$$, and the final step upsamples it by a factor of $$f$$. Bilinear interpolation exposes the underlying grid at 4× and 8× magnification: the interpolant has a derivative discontinuity at every texel, and blocky contours and diamond patterns appear on smooth bokeh. A cubic B-spline is used instead. In one dimension, denote the samples to be upsampled by $$s_n$$; at position $$t$$, let $$i = \lfloor t \rfloor$$ and $$\varphi = t - i$$,
+
+$$
+\begin{aligned}
+s(t) &= \beta_{-1}(\varphi)\,s_{i-1} + \beta_0(\varphi)\,s_i + \beta_1(\varphi)\,s_{i+1} + \beta_2(\varphi)\,s_{i+2}, \\
+\beta_{-1} &= \tfrac16(1-\varphi)^3, \quad \beta_0 = \tfrac16(3\varphi^3 - 6\varphi^2 + 4), \\
+\beta_1 &= \tfrac16(-3\varphi^3 + 3\varphi^2 + 3\varphi + 1), \quad \beta_2 = \tfrac16\varphi^3.
+\end{aligned}
+$$
+
+The B-spline is $$C^2$$ continuous, so the grid is no longer visible; and unlike interpolating cubic kernels such as Catmull–Rom, its four weights are **all non-negative**, so it produces no overshoot or ringing at the edges of bright bokeh.
+
+Non-negative weights also bring an implementation convenience (Sigg & Hadwiger, *GPU Gems 2*, ch. 20): two adjacent terms can be merged into a single hardware bilinear fetch. Let $$g_0 = \beta_{-1} + \beta_0$$ and $$g_1 = \beta_1 + \beta_2$$; then
+
+$$
+\beta_{-1}s_{i-1} + \beta_0 s_i = g_0 \cdot \operatorname{lerp}\!\Big(s_{i-1},\ s_i,\ \tfrac{\beta_0}{g_0}\Big),
+$$
+
+and the latter is precisely one linearly interpolated fetch at position $$i - 1 + \beta_0/g_0$$, with $$\beta_0/g_0 \in [0, 1]$$ guaranteeing that the fetch lands between the two texels. The two-dimensional case is separable, so the original $$4\times4 = 16$$ fetches become 4 bilinear fetches. In terms of coordinates, the sample position corresponding to the full-resolution pixel centre $$x$$ is
+
+$$
+t = \frac{x}{f} - \frac12 - \frac12,
+$$
+
+where the first $$\tfrac12$$ converts a pixel centre to a texel index, and the second $$\tfrac12$$ removes the half-texel offset introduced by the "disc centre on a corner" convention above. (The sign of this term was originally wrong, shifting the whole result by about $$(7, 8)$$ pixels; it was eventually located by a $$\pm16$$ px translation search against a reference Gaussian blur, minimising squared error, and after the fix the residual offset is at most 1 pixel.)
+
+This pass interpolates 8-bit **encoded values**, which seems to contradict the principle of the previous section, but does not. Let two adjacent samples be $$a, b$$ and the interpolation fraction $$\lambda$$; the error in $$E$$ space is
+
+$$
+\lambda E(a) + (1-\lambda)E(b) - E\big(\lambda a + (1-\lambda) b\big) = \tfrac12\,\lambda(1-\lambda)\,E''(\xi)\,(a - b)^2,
+$$
+
+which is **second order** in the difference between neighbours. The input to the gather is the unblurred original image, where adjacent texels can jump from 0 to 1, so the error is of the same order as the signal; the input to upsampling, however, has already been smoothed by a disc of radius $$r$$. Translating the disc by one texel replaces only about $$2/(\pi r)$$ of its area, so adjacent differences are at most of order $$2/(\pi r)$$, about 0.08 for $$r = 8$$, which squared is below 1%.
+
+### The effective point spread function
+
+Putting all the steps together, the kernel the algorithm actually applies to the image is not strictly a disc, but
+
+$$
+h_{\text{eff}} \approx \beta_f * \tilde{h}_R * \Box_f,
+$$
+
+where $$\tilde{h}_R$$ is the disc discretised with the coverage ramp, $$\Box_f$$ the $$f\times f$$ box average introduced by the pyramid, and $$\beta_f$$ the B-spline upsampling by a factor of $$f$$. The latter two both add extra blur. By second moments, the box has a per-axis variance of $$f^2/12$$, and the cubic B-spline (the convolution of four unit boxes) has $$4 \cdot \tfrac1{12} = \tfrac13$$ squared sample spacings, i.e. $$f^2/3$$, so
+
+$$
+\sigma_{\text{eff}}^2 \approx \frac{R^2}{4} + \frac{f^2}{12} + \frac{f^2}{3} = \frac{R^2}{4}\left(1 + \frac{5}{3r^2}\right).
+$$
+
+For $$r \in [8, 16)$$ the extra variance is only 0.65%–2.6% of that of the disc itself, and barely changes the size of the bokeh. Its effect is concentrated at the edge, turning the ideal hard edge into a transition band about $$f$$ pixels wide, of order $$1/r$$ relative to the radius. This also explains why $$r$$ cannot be too small: at $$r = 5$$ the transition band already takes up a fifth of the radius, and the bokeh looks "soft".
+
+## Bringing the cost down to Kawase's level
+
+Once correctness was settled, the first version took 2.51 ms at $$R = 40$$, about 3 times Dual Kawase. Timings were taken with the Lab's timing harness: it replays the same shaders in a separate OpenGL ES 3 context and uses `GL_TIME_ELAPSED` queries to read the GPU execution time of each pass directly, unaffected by CPU scheduling and display refresh. The test device was an Adreno 825 at 1260×2800, and we report the median of 40 runs after a warm-up to let clocks ramp up. The optimisations, one by one:
+
+1. **Pyramid prefiltering.** The initial version went straight to the target level with a single $$16\times16$$ box filter. Adjacent outputs had overlapping footprints, so every full-resolution pixel was read 4 times, each time with a `pow` decode. Switching to the same level-by-level halving as Kawase, with each level averaging $$2\times2$$ texel centres in $$E$$ space, reads every source pixel exactly once; prefiltering dropped from 1.1–2.2 ms to about 0.3 ms.
+2. **A cheap transfer function.** Replacing the sRGB curve with $$x^2$$ and $$\sqrt{x}$$ eliminates `pow`.
+3. **Constant offsets.** Tap offsets were originally read in a loop from a uniform array, with a boundary clamp on every sample. Instead, a shader is generated per integer radius, with offsets written as compile-time constants and the loop fully unrolled; weights are still passed as uniforms and recomputed on the CPU every frame. One shader serves every disc whose radius falls in $$[r, r+1)$$ (with the chromatic aberration amount rounded up to a multiple of 0.02), so the radius can vary continuously during a rack-focus animation without compiling a new shader every frame. Since samples always land on texel centres, clamping can be left to the texture's `CLAMP` addressing mode. This made the gather about 40% faster.
+4. **4×4 block merging.** Four adjacent sub-blocks fully covered by the disc have equal weights and can be read in a single fetch from a $$4\times4$$ block-average map. Because only texels with weight 1 are merged, the result is **bit-identical** to reading sub-block by sub-block. The choice of phase is described above. At $$R = 40$$ the tap count dropped from 97 to 76, of which 11 are whole blocks.
+5. **Exact layout.** The general shader must cover a whole radius interval $$[r, r+1)$$ and therefore reads an extra ring of zero-weight samples. Once the radius has been static for 300 ms, a layout generated specifically for that radius is compiled and swapped in, cutting taps by a further 16% (76 → 64); combined with half-precision arithmetic, the gather pass becomes about 18% faster.
+
+Also tested or evaluated but not adopted: hexagonal bokeh (Frostbite-style three skewed 1D box filters; the shape is wrong), complex separable circular kernels (Garcia 2017; intermediate results contain negative values and require floating-point buffers, while SurfaceFlinger's intermediate surfaces are only 8-bit), placing $$R = 40$$ at level 1/8 (about 0.9–1.1 ms in total, faster than Kawase, but the bokeh is visibly soft), fp16 linear textures (only about 6% faster, at double the bandwidth), and half-precision arithmetic (about 3%; the gather is bound by texture reads, not arithmetic).
+
+<PerfChart client:visible n={6} lang="en" />
+
+The final pipeline at $$R = 40$$ takes about 1.15 ms, against 1.20 ms for Dual Kawase in the same measurement run: the two are on par. For reference, a textbook brute-force convolution at full resolution reads about 5000 times per pixel; at the same read throughput, a single pass would take about 0.4 s, roughly 350 times slower than our method.
+
+## Axial chromatic aberration
+
+The refractive index of a real lens varies with wavelength, and out-of-focus bokeh often carries a coloured fringe. We model this as concentric discs with a different radius per channel:
+
+$$
+r_k = r\,(1 + \kappa_k), \qquad (\kappa_R, \kappa_G, \kappa_B) = (\kappa,\ 0,\ -\kappa).
+$$
+
+A naive implementation reads once per channel, and after multiplying the offsets by $$1 \pm \kappa$$ they no longer land on texel centres, re-triggering the nonlinearity problem described above. Since the three discs are concentric, however, the layout can be unified: the sample set consists of every sub-block touched by the largest (red) disc, and $$4\times4$$ blocks are used only where the smallest (blue) disc covers them completely. Each sample is **read only once**, and the three channels are weighted by their own coverages,
+
+$$
+\hat{I}_k(\mathbf{u}) = E^{-1}\!\Big(\sum_{\mathbf{q}} w_{\mathbf{q},k}\, \bar{X}_k(\mathbf{u} + \mathbf{q})\Big), \quad k \in \{R, G, B\}.
+$$
+
+In a shader that serves a radius interval, "touched" is judged against the red disc at the upper end of the interval, $$(r+1)(1+\kappa)$$, and "completely covered" against the blue disc at the lower end, $$r(1-\kappa)$$, so the same layout holds for any radius and aberration amount within the interval. All samples still land on texel centres, and the result is per-pixel correct, just as without aberration. The only extra cost comes from the wider outer ring of the red disc and from fewer mergeable blocks.
+
+<CaTable n={7} lang="en" />
+
+## Porting to SurfaceFlinger
+
+### Why it has to be in SurfaceFlinger
+
+What the notification shade, Quick Settings and similar interfaces blur is the content of **other windows**. The system process that draws these interfaces, SystemUI, is like any ordinary app in that it cannot read other windows' pixels; only SurfaceFlinger, which composites all windows onto the screen, holds all of them at once, so cross-window blur can only be done there.
+
+None of the usual means of modifying SurfaceFlinger are available. Xposed-style frameworks on Android inject code into apps via zygote (the "parent process" of all app processes), but SurfaceFlinger is launched directly by init, the system's first process, without going through zygote. Its GPU compositing module, RenderEngine, and the graphics library Skia are statically linked into the same stripped executable, leaving no dynamic-library interface to hook. On the other hand, the blur shaders are stored in the binary as SkSL source strings and only handed to Skia for compilation at runtime, which leaves a sufficiently clean point of entry: **inject no code, change only data**. That is, replace the source text of the shaders, plus a few constants that control the structure of the pipeline.
+
+### How to modify a system binary safely
+
+Concretely, `/system/bin/surfaceflinger` is copied off the phone, patched on a computer by a Python script, and the patched version is put back on the phone. The system partition is read-only and verified, so the original file is not actually overwritten. Instead, a module for KernelSU (a solution that provides root access and a module mechanism at the kernel level) uses a bind mount early in boot to "mount" the patched version over the original path: from then on, any process that opens `/system/bin/surfaceflinger` reads the patched version, while not a single byte of the system partition itself has changed.
+
+The patch script follows one rule: **every patch site is located by content, and must match exactly once; otherwise not a single byte is written**. Shaders are found by their original text (including the string terminators at both ends); the scale table is found by its 16 bytes of floating-point values; and for the few places where machine instructions must be changed, the corresponding function is located in the binary first (although the executable is stripped of the regular symbol table, it still carries a compressed minimal symbol table, `.gnu_debugdata`, used to print stack traces on crashes, from which the function's address range can be obtained), and then matched by instruction sequence within that function. This way, even if a system update changes the binary's layout, the script will merely refuse to work rather than write bytes to the wrong place.
+
+The installation side has two layers of protection as well. First, the module only takes effect on the one original binary recorded at build time: at boot it verifies the SHA-256 of both the current system file and the patched file, and if either does not match (for example, because the system has been updated), it leaves everything as is. Second, if the patched version prevents the device from booting, the module disables itself on the next boot: before mounting it leaves a marker file, which is deleted only after boot has completed and SurfaceFlinger has run stably for 60 seconds; if a boot finds the marker still present, the previous boot did not complete normally, and the patch is not mounted.
+
+### The original pipeline
+
+First, the thing being replaced. The blur radius $$\rho$$ that SurfaceFlinger requests from RenderEngine follows the semantics of Skia's Gaussian blur. `KawaseBlurDualFilterV2` first converts it to $$\rho' = \rho/\sqrt3$$, then determines the iteration depth and the offset of each pass:
+
+$$
+\begin{aligned}
+d &= \min\!\Big(3,\ \frac{\rho'/4}{2.5}\Big), \qquad n = \lceil d \rceil, \qquad \alpha_i = \min(1,\ d - i), \\
+\text{step} &= \sqrt{\frac{\max\!\big(0,\ (\rho'/4)^2 - \sum_i (2^{i-1}\alpha_i\sqrt2)^2\big)}{\sum_i (2^i \alpha_i)^2}}.
+\end{aligned}
+$$
+
+Following the scale table `kScales` $$= \{4, 8, 16, 32\}$$, the intermediate surfaces are at 1/4, 1/8, 1/16 and 1/32 resolution respectively. The pipeline first reduces the full-resolution image to 1/4 with 4 bilinear fetches, then downsamples level by level $$n$$ times, then upsamples level by level back to 1/4. Each upsampling pass reads the centre and 7 points on a regular heptagon (of radius step), weighted by $$\alpha_i/8$$, with output opacity $$\alpha_i$$; when $$\alpha_i < 1$$ it is blended (SrcOver) over the existing downsampled result at that level, which makes the depth vary continuously. Finally, `drawBlurRegion` maps the 1/4 result back to the screen with a bilinear ×4, using mirror tiling; when $$\rho < 10$$ it is additionally blended with the original image by $$\rho/10$$. Every single average in this process is taken in encoded space.
+
+### The patched pipeline
+
+The patch changes only data, not control flow, so the defocus blur must be squeezed into the fixed structure above:
+
+- The scale table becomes $$\{4, 4, 4, 4\}$$, and the depth limit is changed from 3 to 1. The scale table is a static array, so changing data suffices; the depth limit, however, is a constant the compiler embedded directly in the machine code. In `generateTemporaryImage`, the function that executes the whole pipeline, it is an ARM64 instruction loading the floating-point immediate 3.0 into a register (`fmov #3.0`), immediately followed by a minimum instruction. Changing that instruction's immediate field to 1.0 does the job. Thus $$n = 1$$, leaving a single "downsample" and a single "upsample", and both intermediate surfaces $$s_0, s_1$$ are at 1/4 resolution.
+- Three SkSL strings are replaced in place: full resolution → $$s_0$$ becomes an HDR $$4\times4$$ box average (`sf_quarter`, 278 bytes); $$s_0 \to s_1$$ becomes the sub-block map $$Q$$ (`sf_half`, 260 bytes); and the $$s_1 \to s_0$$ upsample becomes the disc gather (`sf_gather`).
+- In `drawBlurRegion`, the function that maps the 1/4 result back to the screen, two tile modes (again immediates in instructions) are changed from mirror (`kMirror`) to clamp (`kClamp`): when the notification shade is pulled down the content shrinks, the blur result no longer covers the whole area, and mirroring would reflect a copy on the left and right.
+
+<SfPipeline n={8} lang="en" />
+
+Compared with the Lab version, this pipeline makes three unavoidable compromises.
+
+First, there is no pyramid. `sf_quarter` reads four points at $$(\pm\tfrac14, \pm\tfrac14)$$ in 1/4 coordinates, corresponding to full-resolution pixel corners; each fetch yields a $$2\times2$$ average via hardware bilinear filtering, and the four fetches are then averaged in $$E$$ space, giving a $$4\times4$$ box in total. This means the innermost $$2\times2$$ is still averaged in encoded space: the Jensen error is not fully eliminated, but it is confined to the scale of $$2\times2$$ full-resolution pixels and is noticeable only on bright points a single pixel wide.
+
+Second, there is no B-spline. The final upsampling is done by SF's own `drawBlurRegion` and can only be bilinear ×4; fortunately, grid artefacts at 4× magnification are far less visible than at the 8× seen in the Lab. A subtler issue is half-texel alignment: the Lab removes the "disc centre on a corner" offset during upsampling, but SF's compositing has no such parameter. The patch moves the offset to the first pass: `sf_quarter` first executes `xy -= .5`, shifting every texel of $$s_0$$ by half a 1/4-level texel. As a result, sub-block $$\mathbf{p}$$ of `sf_half` covers full-resolution $$[4p-2,\ 4p+6)$$, centred exactly at $$4p+2$$, which is the centre of 1/4-level texel $$\mathbf{p}$$. In simulation, a $$\pm 6$$ px translation search between the SF pipeline's output and the Lab disc finds the best offset at $$(0, 0)$$.
+
+Third, there is no block map; see the next section.
+
+### Mapping radius and fade-in
+
+All that `sf_gather` receives are the three uniforms SF prepares for the original upsampling pass: `in_blurOffset` (i.e. step), `in_crossFade` (i.e. $$\alpha$$) and `in_weightedCrossFade`. It needs to recover $$\rho$$ from these. With $$n = 1$$, the step formula above simplifies to
+
+$$
+\text{step}^2 = \frac{(\rho'/4)^2 - \alpha^2/2}{\alpha^2} \quad\Longrightarrow\quad \alpha\sqrt{\text{step}^2 + \tfrac12} = \frac{\rho'}{4} = \frac{\rho}{4\sqrt3},
+$$
+
+which means the shader can recover the radius requested by SF **exactly**, without any empirical fitting. What remains is a design choice: with the notification shade fully expanded, $$\rho = 102$$, and we want the disc radius to be 48 px at that point, i.e. 12 texels at level 1/4, scaling linearly with $$\rho$$:
+
+$$
+R_{1/4} = \min\!\Big(\frac{48}{102}\cdot\frac{\rho}{4},\ 12\Big) = \min\!\Big(0.815\,\alpha\sqrt{\text{step}^2 + \tfrac12},\ 12\Big), \qquad 0.815 \approx \frac{48}{102}\cdot\sqrt3.
+$$
+
+This is where the `.815` in that code comes from.
+
+$$\alpha$$ itself also handles the fade-in: $$\alpha = \min(1, \rho'/10)$$, which is below 1 for $$\rho < 17.3$$ (a disc smaller than about 8 px). `sf_gather` outputs opacity-premultiplied colour $$(\alpha\,\mathbf{c},\ \alpha)$$, which SF blends over $$s_0$$ with standard alpha blending (SrcOver); at this point $$s_0$$ holds exactly the $$4\times4$$ box average from `sf_quarter`, so the result is $$\alpha \cdot \text{disc} + (1 - \alpha) \cdot \text{box}$$. For $$\rho < 10$$, `drawBlurRegion` blends once more with the full-resolution original. As the radius tends to zero, the image falls back smoothly to the original, serving the same purpose as the fade-in in the Lab. `in_weightedCrossFade` is no longer used, but its declaration must be kept, because SF sets it by name.
+
+### 8-fold symmetric unrolling
+
+Half of the optimisations that worked in the Lab are unavailable here: the fixed pipeline has no spare pass in which to generate a $$4\times4$$ block-average map, and the gather has no second input texture to read. The first version of the gather was a double loop over $$(i, j) \in [-9, 9]^2$$, and the whole pipeline took about 1.75 ms at $$\rho = 102$$. Analysis showed that the bottleneck was not texture reads but per-sample arithmetic: loop control, a square root for the distance, and the coverage computation.
+
+The solution exploits the 8-fold symmetry of the disc. Under the "disc centre on a corner" convention, the distance from the centre of sub-block $$2(i, j)$$ to the disc centre is $$2\sqrt{i^2 + j^2}$$ texels, the same as for $$2(\pm i, \pm j)$$ and $$2(\pm j, \pm i)$$, so they can all share one weight:
+
+$$
+\begin{aligned}
+G_{ij} &= \big\{\,2(\pm i, \pm j),\ 2(\pm j, \pm i)\,\big\}, \\
+w_{ij} &= \operatorname{clamp}\!\Big(H - \sqrt{i^2 + j^2},\ 0,\ 1\Big), \qquad H = \frac{R_{1/4} + 1}{2}.
+\end{aligned}
+$$
+
+Converted back to texel units, $$w = \operatorname{clamp}\big((R_{1/4} + 1 - d)/2,\ 0,\ 1\big)$$, where $$d$$ is the distance of the sub-block centre: a linear ramp 2 texels wide centred at $$d = R_{1/4}$$. Compared with the Lab's per-texel summed coverage, it antialiases at sub-block granularity, which is slightly coarser, but each group needs only a single constant distance. When $$i = 0$$ or $$i = j$$ a group contains only 4 distinct sub-blocks, otherwise 8; the centre sub-block is handled separately.
+
+The distances thus become compile-time constants, the weight is computed once for every 4 or 8 reads in a group, and the only per-sample work left is the texture read itself. After unrolling, the whole pipeline dropped to about 1.22 ms at $$\rho = 102$$.
+
+With chromatic aberration added, each channel has its own $$H_k = \big(R_{1/4}(1 + \kappa_k) + 1\big)/2$$, with $$\kappa = 0.1$$ hard-coded in the shader. Groups are generated for $$\sqrt{i^2+j^2} < H_{\max} = (12 \times 1.1 + 1)/2 = 7.1$$, 26 groups in all; each group first checks the weight of the red channel (the widest disc), and returns immediately if it is zero. This branch depends only on uniforms, so all fragments in a frame take the same path and there is no divergence, yet it lets small radii skip every read outside the disc: at $$R_{1/4} = 12$$ there are 161 reads (137 without aberration), 69 at 8, and 21 at 4. Colour and weight are accumulated separately for the three channels and normalised per channel by division at the end.
+
+<SfBenchTable n={9} lang="en" />
+
+### Appendix: 1071 bytes of "art"
+
+There was an unusual constraint here: the new shader had to be written in place over the original upsampling shader, and that string is only **1093 bytes** long. The reason lies in how SurfaceFlinger refers to this text. At startup, a piece of initialisation code constructs the string object (Skia's `SkString`) with three instructions: `adrp` and `add` together compute the address of the text (the former gives the 4 KB page, the latter adds the offset within the page), and another instruction passes the length 1093 as an immediate. As long as the new text is no longer than the original, it can be overwritten in place and padded with spaces at the end, and none of these three instructions need to change. Anything longer would mean moving the text elsewhere, rewriting the address and length fields of these three instructions, and extending the boundary of the executable's read-only segment so that the new location is mapped into memory; every additional change to the binary's structure adds to the risk of a failed boot.
+
+The first symmetric-unrolled shader was therefore not written by hand, but emitted by a Python generator of about forty lines. The script works in three steps. First, it enumerates the groups: for every integer pair with $$0 \le i \le j$$ it computes $$k = \sqrt{i^2 + j^2}$$, keeps those with $$0 < k < H_{\max} = (12 + 1)/2$$ (groups further out have zero weight even at the maximum radius), and sorts by $$k$$, giving 22 groups. Only the octant with $$i \le j$$ is taken; the other seven are filled in by the symmetric expansion inside the shader. Second, for each group it emits a call `S+=g(i,j,k);`, writing every number in its shortest form: `2.` rather than `2.0`, with distances kept to one decimal place (precise enough for an antialiasing ramp 2 texels wide). Third, it embeds these calls in a fixed template and prints the total byte count for comparison with 1093.
+
+The template itself also makes trade-offs for length: all whitespace and comments are removed; every variable is a single letter; the read position `x` and radius `H` are passed through globals, saving per-call arguments; the function `g` first reads four directions ($$\pm\mathbf{p}$$ and the 90°-rotated $$\pm\mathbf{q}$$), and when $$0 < i < j$$ reads the other four mirrored ones; the centre sub-block gets no code of its own but borrows `g(0.,0.,0.)`, in which case the four directional reads are the same position, and the result is multiplied by $$0.25$$ to compensate; each group's colour and weight are packed into the `rgb` and `a` components of a single `half4` and accumulated together, and normalised in one step with `S.rgb/S.a` at the end. In the end, the 22 groups of samples fit into exactly **1071 bytes**, 22 bytes under the limit.
+
+It is presented below verbatim, without any formatting, merely soft-wrapped:
+
+```glsl wrap
+uniform shader child;uniform float in_blurOffset;uniform float in_crossFade;uniform float in_weightedCrossFade;half3 e(float2 p){half3 y=child.eval(p).rgb;y*=y;return y/(1.-.6*max(max(y.r,y.g),y.b));}float2 x;float H;half4 g(float u,float v,float k){float w=clamp(H-k,0.,1.);if(w<=0.)return half4(0.);float2 p=float2(u,v)*2.,q=float2(-v,u)*2.;half3 s=e(x+p)+e(x-p)+e(x+q)+e(x-q);float n=4.;if(u>0.&&u<v){p=p.yx;q=float2(-u,v)*2.;s+=e(x+p)+e(x-p)+e(x+q)+e(x-q);n=8.;}return half4(s*half(w),half(n*w));}half4 main(float2 xy){x=xy;float a=in_crossFade;H=min(.815*a*sqrt(in_blurOffset*in_blurOffset+.5),12.)*.5+.5;half4 S=g(0.,0.,0.)*.25;S+=g(0.,1.,1.);S+=g(1.,1.,1.4);S+=g(0.,2.,2.);S+=g(1.,2.,2.2);S+=g(2.,2.,2.8);S+=g(0.,3.,3.);S+=g(1.,3.,3.2);S+=g(2.,3.,3.6);S+=g(0.,4.,4.);S+=g(1.,4.,4.1);S+=g(3.,3.,4.2);S+=g(2.,4.,4.5);S+=g(0.,5.,5.);S+=g(3.,4.,5.);S+=g(1.,5.,5.1);S+=g(2.,5.,5.4);S+=g(4.,4.,5.7);S+=g(3.,5.,5.8);S+=g(0.,6.,6.);S+=g(1.,6.,6.1);S+=g(2.,6.,6.3);S+=g(4.,5.,6.4);half3 c=S.rgb/S.a;c=sqrt(c/(1.+.6*max(max(c.r,c.g),c.b)));return half4(c*half(a),half(a));}
+```
+
+Later, when chromatic aberration was added, each group's weight went from one scalar to three channels, and the number of groups grew to 26 because of the wider red disc; there was no way this code could still fit. The final version (1176 bytes, distances kept to three decimal places, the centre sub-block read only once) was moved into the zero padding at the end of the binary's first read-only segment, the segment length was extended accordingly, and the three instructions that create the string were repointed to the new address. The structural changes mentioned above had to be made after all. What the cost bought is bokeh with chromatic aberration: at SF radius 102 the whole pipeline takes about 1.35–1.47 ms.
+
+### Why we did not go on to change control flow
+
+The remaining gap (about 0.4 ms) comes from the missing $$4\times4$$ block map. There is a data-only option: change `kScales` to $$\{4, 2, 4, 4\}$$ so that the second intermediate surface becomes twice the size of the 1/4 surface, store three sub-block averages and one block average interleaved in each $$2\times2$$ cell, and select which one to read during the gather with a $$\pm 0.25$$ coordinate offset. Calculation shows, however, that this is a net loss. The GPU executes fragment shaders in groups of $$2\times2$$ pixels, and the slowest pixel in a group determines the time of the whole group; every group contains a block-average pixel that needs 16 reads, so the pass effectively costs about 64 reads per 1/4-level pixel, compared with 4 before. The extra ~60 reads outweigh the 39 reads (161 → 122) the gather would save with an aberration of 0.1. The approach that would actually pay off is an additional, separate block-average pass, which requires modifying SF's instruction logic; the risk is out of proportion to the benefit, so we stopped here.
+
+## Verification
+
+Whether a blur is "right" is hard to judge by eye alone, and the checking methods used throughout the process deserve a list of their own:
+
+- **Fixed test images.** Three CC0 photographs (the three in Figure 1) cover point lights, hard-edged structure and high-frequency texture respectively, and every change was compared on the same set of magnified screenshots.
+- **Translation search.** Integer-pixel translations between the output and a reference (a Gaussian blur or the Lab disc), minimising squared error. This is how the sign error in the B-spline coordinates mentioned above (an offset of about $$(7, 8)$$ px) was found; phase correlation fails here, because the correlation peak of blurred images is too broad.
+- **Offline reproduction and per-pixel readback.** The stripe problem went through three misdiagnoses (nearest-neighbour sampling, layer resolution, coordinate offset) before it was finally traced to encoded-space interpolation, by reproducing the pipeline step by step in numpy and reading the gather result back from the GPU for per-pixel comparison.
+- **Numerical differences between variants.** Every optimisation was compared pixel-wise against the previous version: the maximum difference between the half-precision exact layout and the single-precision interval layout is 1/255; between SF's unrolled and looped versions, the maximum is 5/255 and the mean 0.35/255; block merging is bit-identical by construction and needs no measurement.
+- **Consistent timing.** Wall-clock times and frame statistics are too noisy because of synchronisation and presentation, so all timings use GPU time queries in a separate context, take the median after warm-up, and are compared only within the same run.
+
+## Known approximations and limitations
+
+Collecting the approximations mentioned throughout the text:
+
+1. Partially covered sub-blocks are weighted by "sum of coverages × sub-block mean", with an error equal to the covariance of coverage and content within the sub-block; the SF version is coarser, replacing per-texel coverage with a 2-texel ramp on the sub-block centre distance.
+2. All intermediate results are 8-bit and shader arithmetic is half precision; in SF the highlight expansion strength is fixed at $$b = 0.6$$.
+3. The upsampling stage (the B-spline in the Lab, bilinear in SF) interpolates encoded values, with an error second order in adjacent differences; in SF's first pass, the innermost $$2\times2$$ average is likewise in encoded space.
+4. The pyramid and B-spline give the edge a transition band about $$f$$ pixels wide; the band doubles in width where the level switches, which is visible during a slow rack focus.
+5. Interval shaders read an extra ring of zero-weight samples until the radius settles; chromatic aberration is quantised in steps of 0.02.
+6. Image borders are handled by clamping, so edge pixels are stretched rather than showing genuine "off-screen" content.
+7. The whole scene is treated as a plane at a single depth, with no depth map and hence no occlusion between foreground and background; for the purpose of "blurring the windows behind", this is exactly the desired behaviour.
+
+## Conclusion
+
+At 120 Hz the per-frame GPU budget is 8.33 ms. The defocus blur (SF radius 102, aberration 0.1) takes about 1.4 ms; together with 0.3–0.5 ms for SF to composite the remaining layers, this still leaves more than 6 ms for the app's own rendering, while SystemUI typically renders in 1–3 ms while the notification shade is being pulled down.
+
+In retrospect, there is no new mathematics in this algorithm: disc convolution, inverse tone mapping, pyramids and symmetry are all textbook material. What decided the outcome were a few engineering judgements: refusing to iterate in order to preserve the shape of the kernel; refusing sparse sampling in order to avoid aliasing; putting every single average in the right space; and, within a fixed pipeline and a 1093-byte string, finding exactly the place where these ideas would fit.

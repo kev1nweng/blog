@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { CartesianGrid, Line, LineChart, XAxis, YAxis } from 'recharts';
 import { ChartContainer, ChartLegend, ChartLegendContent, ChartTooltip, ChartTooltipContent, type ChartConfig } from '@/components/ui/chart';
-import { Control, Figure, Tex } from './Figure';
+import { Control, Figure, type Lang, Tex } from './Figure';
 
 const R = 20;
 const STEP = 0.5;
@@ -35,7 +35,14 @@ const config = {
 	gauss: { label: '高斯极限', color: 'var(--muted-foreground)' },
 } satisfies ChartConfig;
 
-export default function KernelProfile({ n: figure }: { n?: number }) {
+const configEn = {
+	disc: { label: 'Disc (defocus)', color: 'var(--series-disc)' },
+	iter: { label: 'Small kernel, n iterations', color: 'var(--series-gauss)' },
+	gauss: { label: 'Gaussian limit', color: 'var(--muted-foreground)' },
+} satisfies ChartConfig;
+
+export default function KernelProfile({ n: figure, lang = 'zh' }: { n?: number; lang?: Lang }) {
+	const en = lang === 'en';
 	const [n, setN] = useState(2);
 	const data = useMemo(() => {
 		const sigma = R / 2;
@@ -56,14 +63,21 @@ export default function KernelProfile({ n: figure }: { n?: number }) {
 	return (
 		<Figure
 			n={figure}
+			lang={lang}
 			caption={
+				en ? (
+					<>
+						Cross-sections along the <Tex>x</Tex> axis of three 2D point spread functions, all with unit volume and the same second moment (<Tex>{'\\sigma = R/2'}</Tex>); the vertical axis is scaled so the disc has height 1. As the iteration count <Tex>n</Tex> grows, the convolution powers of a separable box kernel quickly approach a Gaussian: this is why Kawase-style methods that iterate a small kernel look “milky” at large radii. The disc kernel is flat-topped with a hard edge.
+					</>
+				) : (
 				<>
 					三种二维点扩散函数过 <Tex>x</Tex> 轴的截面，体积均归一化、二阶矩相同（<Tex>{'\\sigma = R/2'}</Tex>），纵轴以圆盘高度为 1。增大迭代次数 <Tex>n</Tex>，可分离盒式核的卷积幂迅速逼近高斯：这正是 Kawase 一类多次迭代小核的方法在大半径下呈现“奶白”质感的原因。圆盘核则是平顶、硬边的。
 				</>
+				)
 			}
 		>
 			<div className="flex flex-col gap-5">
-				<ChartContainer config={config} className="aspect-[16/8] w-full">
+				<ChartContainer config={en ? configEn : config} className="aspect-[16/8] w-full">
 					<LineChart data={data} margin={{ left: 4, right: 12, top: 8 }}>
 						<CartesianGrid vertical={false} />
 						<XAxis
@@ -85,7 +99,7 @@ export default function KernelProfile({ n: figure }: { n?: number }) {
 						<ChartLegend content={<ChartLegendContent />} />
 					</LineChart>
 				</ChartContainer>
-				<Control label="迭代次数 n" value={n} min={1} max={8} step={1} onChange={setN} className="sm:max-w-xs" />
+				<Control label={en ? 'Iterations n' : '迭代次数 n'} value={n} min={1} max={8} step={1} onChange={setN} className="sm:max-w-xs" />
 			</div>
 		</Figure>
 	);

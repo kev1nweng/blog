@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { Control, Figure, Tex } from './Figure';
+import { Control, Figure, type Lang, Tex } from './Figure';
 import { discLayout, quadCoverage, spiral } from './disc';
 
 type Mode = 'spiral' | 'quads' | 'blocks' | 'symmetry';
@@ -14,10 +14,18 @@ const MODES: { value: Mode; label: string }[] = [
 	{ value: 'symmetry', label: '8 重对称' },
 ];
 
+const MODES_EN: { value: Mode; label: string }[] = [
+	{ value: 'spiral', label: 'Sparse spiral' },
+	{ value: 'quads', label: 'Dense 2×2' },
+	{ value: 'blocks', label: '+ 4×4 blocks' },
+	{ value: 'symmetry', label: '8-fold symmetry' },
+];
+
 const SPAN = 17;
 const CA = 0.1;
 
-export default function SamplingPattern({ n }: { n?: number }) {
+export default function SamplingPattern({ n, lang = 'zh' }: { n?: number; lang?: Lang }) {
+	const en = lang === 'en';
 	const [mode, setMode] = useState<Mode>('blocks');
 	const [r, setR] = useState(10);
 	const [ca, setCa] = useState(false);
@@ -41,25 +49,38 @@ export default function SamplingPattern({ n }: { n?: number }) {
 	}, [r]);
 
 	const count =
-		mode === 'spiral' ? `32 次稀疏取样` : mode === 'symmetry' ? `${sym.quads.length} 次读取，${sym.groups.length - 1} 组权重` : `${layout.taps.length} 次取样${layout.blocks ? `（其中 ${layout.blocks} 个 4×4 块）` : ''}`;
+		en
+			? mode === 'spiral'
+				? '32 sparse taps'
+				: mode === 'symmetry'
+					? `${sym.quads.length} reads, ${sym.groups.length - 1} weight groups`
+					: `${layout.taps.length} taps${layout.blocks ? ` (${layout.blocks} of them 4×4 blocks)` : ''}`
+			: mode === 'spiral' ? `32 次稀疏取样` : mode === 'symmetry' ? `${sym.quads.length} 次读取，${sym.groups.length - 1} 组权重` : `${layout.taps.length} 次取样${layout.blocks ? `（其中 ${layout.blocks} 个 4×4 块）` : ''}`;
 
 	// Disc centre: the corner shared by texels 0 and 1, i.e. (1, 1) in texel-corner coordinates.
 	const C = mode === 'symmetry' ? 0 : 1;
 	return (
 		<Figure
 			n={n}
+			lang={lang}
 			caption={
+				en ? (
+					<>
+						Sampling layouts at the gather level. The grid is texels at 1/<Tex>f</Tex> resolution; the circle is the defocus disc of radius <Tex>r</Tex>. The 32 samples of the sparse spiral badly undersample the disc. The dense layout reads every texel inside the disc, one 2×2 quad (already averaged in HDR space) per read, shaded by its coverage weight; four quads fully inside the smallest disc merge into one 4×4 block with a bit-identical result. The last tab is the SurfaceFlinger version: quads of the same colour are at the same distance from the centre and share one weight.
+					</>
+				) : (
 				<>
 					聚集级上的采样布局，网格为 1/<Tex>f</Tex> 分辨率的纹素，圆为半径 <Tex>r</Tex> 的离焦圆盘。稀疏螺旋的 32 个样本相对盘面严重欠采样；稠密布局读取盘内每个纹素，每次读一个已在 HDR
 					空间预平均的 2×2 子块，颜色深浅为覆盖率权重；被最小圆盘完全覆盖的四个子块可合并为一个 4×4 块，结果逐位相同。最后一栏是 SurfaceFlinger 版本：同色子块到圆心距离相同，共享一个权重。
 				</>
+				)
 			}
 		>
 			<div className="flex flex-col gap-5">
 				<div className="flex flex-wrap items-center justify-between gap-3">
 					<Tabs value={mode} onValueChange={(v) => setMode(v as Mode)}>
 						<TabsList>
-							{MODES.map((m) => (
+							{(en ? MODES_EN : MODES).map((m) => (
 								<TabsTrigger key={m.value} value={m.value}>
 									{m.label}
 								</TabsTrigger>
@@ -69,7 +90,7 @@ export default function SamplingPattern({ n }: { n?: number }) {
 					<div className="flex items-center gap-2.5">
 						<Switch id="sp-ca" checked={ca} onCheckedChange={setCa} disabled={mode === 'spiral' || mode === 'symmetry'} />
 						<Label htmlFor="sp-ca" className="text-sm text-muted-foreground">
-							色差 κ = {CA}
+							{en ? 'CA' : '色差'} κ = {CA}
 						</Label>
 					</div>
 				</div>
@@ -136,7 +157,7 @@ export default function SamplingPattern({ n }: { n?: number }) {
 				</svg>
 
 				<div className="flex flex-wrap items-end justify-between gap-4 border-t pt-4">
-					<Control label={<>圆盘半径 <Tex>r</Tex>（纹素）</>} value={r} min={2} max={14} step={0.5} onChange={setR} className="w-full sm:max-w-xs" />
+					<Control label={en ? <>Disc radius <Tex>r</Tex> (texels)</> : <>圆盘半径 <Tex>r</Tex>（纹素）</>} value={r} min={2} max={14} step={0.5} onChange={setR} className="w-full sm:max-w-xs" />
 					<span className="font-mono text-xs text-muted-foreground tabular-nums">{count}</span>
 				</div>
 			</div>

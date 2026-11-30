@@ -3,14 +3,17 @@ import type { ReactNode } from 'react';
 import { Slider } from '@/components/ui/slider';
 import { cn } from '@/lib/utils';
 
+/** Language of a figure's labels and caption; the post passes `lang="en"` in its English version. */
+export type Lang = 'zh' | 'en';
+
 /** A numbered figure outside the prose styles, with a caption under it. */
-export function Figure({ n, caption, children, className }: { n?: number | string; caption?: ReactNode; children: ReactNode; className?: string }) {
+export function Figure({ n, caption, children, className, lang = 'zh' }: { n?: number | string; caption?: ReactNode; children: ReactNode; className?: string; lang?: Lang }) {
 	return (
 		<figure className={cn('not-prose my-10 flex flex-col gap-3', className)}>
 			<div className="overflow-hidden rounded-3xl bg-card p-4 ring-1 ring-foreground/8 sm:p-6 dark:ring-foreground/12">{children}</div>
 			{caption && (
 				<figcaption className="px-1 text-sm leading-relaxed text-pretty text-muted-foreground">
-					{n !== undefined && <span className="font-medium text-foreground">图 {n}　</span>}
+					{n !== undefined && <span className="font-medium text-foreground">{lang === 'en' ? `Figure ${n}. ` : `图 ${n}　`}</span>}
 					{caption}
 				</figcaption>
 			)}

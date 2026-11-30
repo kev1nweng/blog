@@ -283,6 +283,14 @@
   padding-block: 0.25em;
 }
 
+/* On a phone a wide table scrolls inside the column, like display math. */
+@media (max-width: 40rem) {
+  .prose table {
+    display: block;
+    overflow-x: auto;
+  }
+}
+
 /*
  * A code block that soft-wraps like an editor (```lang wrap): lines break only at the <wbr> the
  * Shiki transformer puts after punctuation, never inside an identifier or a number.

@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { CartesianGrid, Line, LineChart, XAxis, YAxis } from 'recharts';
 import { ChartContainer, ChartLegend, ChartLegendContent, ChartTooltip, ChartTooltipContent, type ChartConfig } from '@/components/ui/chart';
-import { Control, Figure, Tex } from './Figure';
+import { Control, Figure, type Lang, Tex } from './Figure';
 
 const R = 16;
 const SPOT = 3.5;
@@ -50,11 +50,18 @@ const lineConfig = {
 	encoded: { label: '直接平均编码值', color: 'var(--muted-foreground)' },
 } satisfies ChartConfig;
 
+const lineConfigEn = {
+	hdr: { label: 'Linear + inverse tone map', color: 'var(--series-disc)' },
+	linear: { label: 'Linearised only', color: 'var(--series-gauss)' },
+	encoded: { label: 'Encoded values averaged', color: 'var(--muted-foreground)' },
+} satisfies ChartConfig;
+
 const curveConfig = {
 	x: { label: 'E(y)', color: 'var(--series-disc)' },
 } satisfies ChartConfig;
 
-export default function HighlightFigure({ n }: { n?: number }) {
+export default function HighlightFigure({ n, lang = 'zh' }: { n?: number; lang?: Lang }) {
+	const en = lang === 'en';
 	const [b, setB] = useState(0.6);
 	const data = useMemo(() => scanline(b), [b]);
 	const curve = useMemo(
@@ -70,12 +77,19 @@ export default function HighlightFigure({ n }: { n?: number }) {
 	return (
 		<Figure
 			n={n}
+			lang={lang}
 			caption={
+				en ? (
+					<>
+						Left: the expansion from a stored value <Tex>c</Tex> into the working space, <Tex>{'E(c) = c^2 / (1 - b\\,c^2)'}</Tex>; white maps to <Tex>{'1/(1-b)'}</Tex>. Right: a scanline through the centre of a saturated street lamp (radius {SPOT} px) after a disc blur of radius {R} px. Averaging encoded values dilutes the lamp’s energy into a grey haze over the background; <Tex>{'\\gamma = 2'}</Tex> linearisation alone does a little better; only with the inverse tone map does the lamp carry enough energy to hold up a bright, flat-topped highlight against the background. Current peak {peak.toFixed(2)}.
+					</>
+				) : (
 				<>
 					左：存储值 <Tex>c</Tex> 到工作空间的展开 <Tex>{'E(c) = c^2 / (1 - b\\,c^2)'}</Tex>，白点被映射到 <Tex>{'1/(1-b)'}</Tex>。右：一盏饱和的路灯（半径 {SPOT}
 					px）经半径 {R} px 的圆盘模糊后，过灯心的扫描线。直接平均编码值时灯的能量被背景稀释成一团灰雾；只做 <Tex>{'\\gamma = 2'}</Tex>{' '}
 					线性化稍好；加上逆色调映射，灯的能量才足以在背景上撑起一个明亮的平顶光斑。当前峰值 {peak.toFixed(2)}。
 				</>
+				)
 			}
 		>
 			<div className="flex flex-col gap-5">
@@ -89,7 +103,7 @@ export default function HighlightFigure({ n }: { n?: number }) {
 							<Line dataKey="x" type="monotone" stroke="var(--color-x)" strokeWidth={2} dot={false} isAnimationActive={false} />
 						</LineChart>
 					</ChartContainer>
-					<ChartContainer config={lineConfig} className="aspect-[4/3] w-full md:aspect-auto md:h-64">
+					<ChartContainer config={en ? lineConfigEn : lineConfig} className="aspect-[4/3] w-full md:aspect-auto md:h-64">
 						<LineChart data={data} margin={{ left: 0, right: 8, top: 8 }}>
 							<CartesianGrid vertical={false} />
 							<XAxis dataKey="x" type="number" domain={[-40, 40]} ticks={[-32, -16, 0, 16, 32]} tickFormatter={(v) => `${v}px`} tickLine={false} axisLine={false} />
@@ -102,7 +116,7 @@ export default function HighlightFigure({ n }: { n?: number }) {
 						</LineChart>
 					</ChartContainer>
 				</div>
-				<Control label={<>高光扩展系数 <Tex>b</Tex></>} value={b} min={0} max={0.9} step={0.05} onChange={setB} format={(v) => v.toFixed(2)} className="sm:max-w-xs" />
+				<Control label={en ? <>Highlight boost <Tex>b</Tex></> : <>高光扩展系数 <Tex>b</Tex></>} value={b} min={0} max={0.9} step={0.05} onChange={setB} format={(v) => v.toFixed(2)} className="sm:max-w-xs" />
 			</div>
 		</Figure>
 	);

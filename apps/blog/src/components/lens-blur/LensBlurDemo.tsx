@@ -3,26 +3,27 @@ import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
-import { Control, Figure } from './Figure';
+import { Control, Figure, type Lang } from './Figure';
 import { LensBlurGL, type Mode, type Stats } from './gl';
 
 const IMAGES = {
-	lights: { label: '灯树', src: '/posts/lens-blur/lights.jpg' },
-	alley: { label: '小巷', src: '/posts/lens-blur/alley.jpg' },
-	leaves: { label: '树叶', src: '/posts/lens-blur/leaves.jpg' },
+	lights: { label: '灯树', labelEn: 'Lights', src: '/posts/lens-blur/lights.jpg' },
+	alley: { label: '小巷', labelEn: 'Alley', src: '/posts/lens-blur/alley.jpg' },
+	leaves: { label: '树叶', labelEn: 'Leaves', src: '/posts/lens-blur/leaves.jpg' },
 } as const;
 type ImageKey = keyof typeof IMAGES;
 
 type View = 'rack' | 'kawase' | 'split' | 'original';
 
-const VIEWS: { value: View; label: string }[] = [
-	{ value: 'rack', label: '散焦模糊' },
-	{ value: 'kawase', label: 'Dual Kawase' },
-	{ value: 'split', label: '对比' },
-	{ value: 'original', label: '原图' },
+const VIEWS: { value: View; label: string; labelEn: string }[] = [
+	{ value: 'rack', label: '散焦模糊', labelEn: 'Lens blur' },
+	{ value: 'kawase', label: 'Dual Kawase', labelEn: 'Kawase' },
+	{ value: 'split', label: '对比', labelEn: 'Compare' },
+	{ value: 'original', label: '原图', labelEn: 'Original' },
 ];
 
-export default function LensBlurDemo({ n }: { n?: number }) {
+export default function LensBlurDemo({ n, lang = 'zh' }: { n?: number; lang?: Lang }) {
+	const en = lang === 'en';
 	const canvasRef = useRef<HTMLCanvasElement>(null);
 	const glRef = useRef<LensBlurGL | null>(null);
 	const [error, setError] = useState<string | null>(null);
@@ -104,11 +105,18 @@ export default function LensBlurDemo({ n }: { n?: number }) {
 	return (
 		<Figure
 			n={n}
+			lang={lang}
 			caption={
+				en ? (
+					<>
+						A WebGL2 implementation of this article’s lens-blur algorithm, running live in your browser. Radii are in source-image pixels (the images are about 1200 px wide), the same units as the setting on the phone. The “Compare” view shows Dual Kawase on the left and the lens blur on the right, with kernels of equal second moment (σ = R/2); drag the divider. All photos are CC0 works from Wikimedia Commons.
+					</>
+				) : (
 				<>
 					本文散焦模糊算法的 WebGL2 实现，在你的浏览器中实时运行。半径以原图像素计（图宽约 1200 px），与手机上的设置量纲一致。“对比”视图左侧为 Dual Kawase，右侧为
 					散焦模糊，两者的核具有相同的二阶矩（σ = R/2），可拖动分割线。照片均为 Wikimedia Commons 上的 CC0 作品。
 				</>
+				)
 			}
 		>
 			<div className="flex flex-col gap-5">
@@ -117,7 +125,7 @@ export default function LensBlurDemo({ n }: { n?: number }) {
 						<TabsList>
 							{Object.entries(IMAGES).map(([k, v]) => (
 								<TabsTrigger key={k} value={k}>
-									{v.label}
+									{en ? v.labelEn : v.label}
 								</TabsTrigger>
 							))}
 						</TabsList>
@@ -131,7 +139,7 @@ export default function LensBlurDemo({ n }: { n?: number }) {
 					>
 						{VIEWS.map((v) => (
 							<ToggleGroupItem key={v.value} value={v.value}>
-								{v.label}
+								{en ? v.labelEn : v.label}
 							</ToggleGroupItem>
 						))}
 					</ToggleGroup>
@@ -140,7 +148,7 @@ export default function LensBlurDemo({ n }: { n?: number }) {
 				<div className="relative overflow-hidden rounded-2xl bg-black">
 					{error ? (
 						<p className="flex aspect-[4/3] items-center justify-center p-6 text-center text-sm text-white/70">
-							此浏览器不支持 WebGL2，无法运行演示（{error}）。
+							{en ? `This browser does not support WebGL2, so the demo cannot run (${error}).` : `此浏览器不支持 WebGL2，无法运行演示（${error}）。`}
 						</p>
 					) : (
 						<canvas
@@ -155,25 +163,27 @@ export default function LensBlurDemo({ n }: { n?: number }) {
 					{view === 'split' && !error && (
 						<>
 							<span className="pointer-events-none absolute top-3 left-3 rounded-full bg-black/55 px-2.5 py-1 text-xs text-white backdrop-blur">Dual Kawase</span>
-							<span className="pointer-events-none absolute top-3 right-3 rounded-full bg-black/55 px-2.5 py-1 text-xs text-white backdrop-blur">散焦模糊</span>
+							<span className="pointer-events-none absolute top-3 right-3 rounded-full bg-black/55 px-2.5 py-1 text-xs text-white backdrop-blur">{en ? 'Lens blur' : '散焦模糊'}</span>
 						</>
 					)}
 				</div>
 
 				<div className="grid gap-x-8 gap-y-5 sm:grid-cols-3">
-					<Control label="模糊半径 R" value={radius} min={0} max={90} step={1} onChange={setRadius} format={(v) => `${v} px`} />
-					<Control label="高光扩展 b" value={boost} min={0} max={0.8} step={0.05} onChange={setBoost} format={(v) => v.toFixed(2)} />
-					<Control label="轴向色差 κ" value={ca} min={0} max={0.2} step={0.01} onChange={setCa} format={(v) => v.toFixed(2)} />
+					<Control label={en ? 'Blur radius R' : '模糊半径 R'} value={radius} min={0} max={90} step={1} onChange={setRadius} format={(v) => `${v} px`} />
+					<Control label={en ? 'Highlight boost b' : '高光扩展 b'} value={boost} min={0} max={0.8} step={0.05} onChange={setBoost} format={(v) => v.toFixed(2)} />
+					<Control label={en ? 'Axial CA κ' : '轴向色差 κ'} value={ca} min={0} max={0.2} step={0.01} onChange={setCa} format={(v) => v.toFixed(2)} />
 				</div>
 
 				<div className="flex flex-wrap items-center justify-between gap-3 border-t pt-4 text-xs text-muted-foreground">
 					<Button variant="outline" size="sm" onClick={() => setPlaying((p) => !p)}>
 						{playing ? <PauseIcon /> : <PlayIcon />}
-						{playing ? '停止拉焦' : '拉焦循环'}
+						{en ? (playing ? 'Stop focus pull' : 'Loop focus pull') : playing ? '停止拉焦' : '拉焦循环'}
 					</Button>
 					<span className="font-mono tabular-nums">
 						{stats && view !== 'kawase' && view !== 'original'
-							? `级别 1/${stats.f} · 圆盘半径 ${stats.levelRadius.toFixed(1)} texel · ${stats.taps} 次取样（${stats.blocks} 个 4×4 块）${stats.gpuMs !== undefined ? ` · GPU ${stats.gpuMs.toFixed(2)} ms` : ''}`
+							? en
+								? `Level 1/${stats.f} · disc radius ${stats.levelRadius.toFixed(1)} texels · ${stats.taps} taps (${stats.blocks} 4×4 blocks)${stats.gpuMs !== undefined ? ` · GPU ${stats.gpuMs.toFixed(2)} ms` : ''}`
+								: `级别 1/${stats.f} · 圆盘半径 ${stats.levelRadius.toFixed(1)} texel · ${stats.taps} 次取样（${stats.blocks} 个 4×4 块）${stats.gpuMs !== undefined ? ` · GPU ${stats.gpuMs.toFixed(2)} ms` : ''}`
 							: '—'}
 					</span>
 				</div>

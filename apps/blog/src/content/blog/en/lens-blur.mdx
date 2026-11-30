@@ -420,7 +420,7 @@ It is presented below verbatim, without any formatting, merely soft-wrapped:
 uniform shader child;uniform float in_blurOffset;uniform float in_crossFade;uniform float in_weightedCrossFade;half3 e(float2 p){half3 y=child.eval(p).rgb;y*=y;return y/(1.-.6*max(max(y.r,y.g),y.b));}float2 x;float H;half4 g(float u,float v,float k){float w=clamp(H-k,0.,1.);if(w<=0.)return half4(0.);float2 p=float2(u,v)*2.,q=float2(-v,u)*2.;half3 s=e(x+p)+e(x-p)+e(x+q)+e(x-q);float n=4.;if(u>0.&&u<v){p=p.yx;q=float2(-u,v)*2.;s+=e(x+p)+e(x-p)+e(x+q)+e(x-q);n=8.;}return half4(s*half(w),half(n*w));}half4 main(float2 xy){x=xy;float a=in_crossFade;H=min(.815*a*sqrt(in_blurOffset*in_blurOffset+.5),12.)*.5+.5;half4 S=g(0.,0.,0.)*.25;S+=g(0.,1.,1.);S+=g(1.,1.,1.4);S+=g(0.,2.,2.);S+=g(1.,2.,2.2);S+=g(2.,2.,2.8);S+=g(0.,3.,3.);S+=g(1.,3.,3.2);S+=g(2.,3.,3.6);S+=g(0.,4.,4.);S+=g(1.,4.,4.1);S+=g(3.,3.,4.2);S+=g(2.,4.,4.5);S+=g(0.,5.,5.);S+=g(3.,4.,5.);S+=g(1.,5.,5.1);S+=g(2.,5.,5.4);S+=g(4.,4.,5.7);S+=g(3.,5.,5.8);S+=g(0.,6.,6.);S+=g(1.,6.,6.1);S+=g(2.,6.,6.3);S+=g(4.,5.,6.4);half3 c=S.rgb/S.a;c=sqrt(c/(1.+.6*max(max(c.r,c.g),c.b)));return half4(c*half(a),half(a));}
 ```
 
-Later, when chromatic aberration was added, each group's weight went from one scalar to three channels, and the number of groups grew to 26 because of the wider red disc; there was no way this code could still fit. The final version (1176 bytes, distances kept to three decimal places, the centre sub-block read only once) was moved into the zero padding at the end of the binary's first read-only segment, the segment length was extended accordingly, and the three instructions that create the string were repointed to the new address. The structural changes mentioned above had to be made after all. What the cost bought is bokeh with chromatic aberration: at SF radius 102 the whole pipeline takes about 1.35–1.47 ms.
+Later, when chromatic aberration was added, each group's weight went from one scalar to three channels, and the number of groups grew to 26 because of the wider red disc; there was no way this code could still fit. The final version (1176 bytes, distances kept to three decimal places, the centre sub-block read only once) was moved into the zero padding at the end of the binary's first read-only segment, the segment length was extended accordingly, and the three instructions that create the string were repointed to the new address. The structural changes mentioned above had to be made after all. What the cost bought is bokeh with chromatic aberration: at SF radius 102 the whole pipeline takes about 1.35–1.47 ms. Its full source, together with the first two passes, is laid out and annotated in the appendix at the end.
 
 ### Why we did not go on to change control flow
 
@@ -453,6 +453,201 @@ Collecting the approximations mentioned throughout the text:
 At 120 Hz the per-frame GPU budget is 8.33 ms. The defocus blur (SF radius 102, aberration 0.1) takes about 1.4 ms; together with 0.3–0.5 ms for SF to composite the remaining layers, this still leaves more than 6 ms for the app's own rendering, while SystemUI typically renders in 1–3 ms while the notification shade is being pulled down.
 
 In retrospect, there is no new mathematics in this algorithm: disc convolution, inverse tone mapping, pyramids and symmetry are all textbook material. What decided the outcome were a few engineering judgements: refusing to iterate in order to preserve the shape of the kernel; refusing sparse sampling in order to avoid aliasing; putting every single average in the right space; and, within a fixed pipeline and a 1093-byte string, finding exactly the place where these ideas would fit.
+
+## Appendix: SurfaceFlinger shader source
+
+Below are the three shaders (SkSL) that finally went into SurfaceFlinger, with chromatic aberration, one for each pass of "The patched pipeline". The binary holds a compact form with whitespace removed and single-letter names (278, 260 and 1176 bytes respectively); here they have only been laid out, renamed and commented, and every operation matches the original. The 26 `group(…)` lines in the third shader are emitted, sorted by distance, by the generator script and need no hand editing before they are written into the binary.
+
+All three share the same pair of colour transforms. `expand` decodes the 8-bit encoded value with $$\gamma = 2$$ (squaring is cheaper than `pow(c, 2.2)`) and then applies the inverse tone map $$x = y/(1 - b\max y)$$ with $$b = 0.6$$; `compress` is its inverse. Every average is taken between the two.
+
+### Pass 1, `sf_quarter`: full resolution → 1/4
+
+```glsl
+// Full resolution → s₀ (1/4): each output texel is the HDR average of a full-resolution 4×4 box.
+// Replaces the first downsample of the stock KawaseBlurDualFilterV2.
+
+uniform shader child;  // full-resolution image; SF has already mapped xy to 1/4 coordinates
+
+const half BOOST = 0.6;  // highlight boost b: a pixel near 1 is expanded by up to 1 / (1 − b) = 2.5×
+
+// Read one point, decode it and expand it to HDR
+half3 expand(float2 p) {
+    half3 y = child.eval(p).rgb;
+    y *= y;                                            // sRGB → linear, γ = 2 approximation
+    return y / (1.0 - BOOST * max(max(y.r, y.g), y.b));  // inverse tone map
+}
+
+// HDR → 8-bit encoded value
+half3 compress(half3 x) {
+    return sqrt(x / (1.0 + BOOST * max(max(x.r, x.g), x.b)));
+}
+
+half4 main(float2 xy) {
+    // Shift everything by half a 1/4-level texel, so the next pass's sub-blocks are centred
+    // exactly on 1/4-level texel centres. The Lab removes this offset in the final upsample;
+    // SF's compositing has no such parameter, so it has to move to the first pass.
+    xy -= 0.5;
+
+    // (±¼, ±¼) are full-resolution pixel corners, so hardware bilinear gives a 2×2 average
+    // per read; the four reads are averaged again in HDR, making a 4×4 box.
+    // The innermost 2×2 is still an encoded-space average: Jensen's error is confined to that scale.
+    half3 c = expand(xy + float2( 0.25,  0.25))
+            + expand(xy + float2(-0.25, -0.25))
+            + expand(xy + float2( 0.25, -0.25))
+            + expand(xy + float2(-0.25,  0.25));
+
+    return half4(compress(c * 0.25), 1.0);
+}
+```
+
+### Pass 2, `sf_half`: the sub-block map
+
+```glsl
+// s₀ → s₁ (both 1/4): the sub-block map Q. Texel p holds the HDR average of the 2×2 sub-block
+// {p, p + (1,0), p + (0,1), p + (1,1)} whose top-left it is, so the gather reads a sub-block at once.
+// Replaces the stock second downsample (with kScales = {4, 4, 4, 4} it no longer reduces resolution).
+
+uniform shader child;  // s₀
+
+const half BOOST = 0.6;
+
+half3 expand(float2 p) {
+    half3 y = child.eval(p).rgb;
+    y *= y;
+    return y / (1.0 - BOOST * max(max(y.r, y.g), y.b));
+}
+
+half3 compress(half3 x) {
+    return sqrt(x / (1.0 + BOOST * max(max(x.r, x.g), x.b)));
+}
+
+half4 main(float2 xy) {
+    // xy is a texel centre, so integer offsets read neighbouring texel centres: no bilinear mixing
+    half3 c = expand(xy)
+            + expand(xy + float2(1.0, 1.0))
+            + expand(xy + float2(1.0, 0.0))
+            + expand(xy + float2(0.0, 1.0));
+
+    return half4(compress(c * 0.25), 1.0);
+}
+```
+
+### Pass 3, `sf_gather`: the disc gather
+
+```glsl
+// s₁ → s₀ (1/4): the disc gather over the sub-block map, with axial chromatic aberration.
+// Replaces the stock upsample pass. Sub-blocks 2(±i, ±j) and 2(±j, ±i) lie at the same distance
+// from the centre (2√(i² + j²) texels) and share one weight: the disc unrolls over its 8-fold
+// symmetry into 26 groups whose distances are all compile-time constants.
+
+uniform shader child;               // s₁: the sub-block map
+uniform float in_blurOffset;        // the stock step
+uniform float in_crossFade;         // the stock α
+uniform float in_weightedCrossFade; // unused, but SF sets it by name, so it must stay declared
+
+const half  BOOST    = 0.6;
+const float R_MAX    = 12.0;  // largest green disc radius, 1/4-level texels: 48 px at ρ = 102
+const float RADIUS_K = 0.815; // ≈ (48 / 102)·√3, see "Mapping radius and fade-in"
+
+// Globals set by main and updated by group(), so the calls take no extra arguments
+float2 gCenter;  // this fragment's position in s₁
+float3 gHalf;    // per-channel H = (R + 1) / 2, in sub-blocks (2 texels)
+half3  gColor;   // per-channel Σ weight × colour
+float3 gWeight;  // per-channel Σ weight
+
+half3 expand(float2 p) {
+    half3 y = child.eval(p).rgb;
+    y *= y;
+    return y / (1.0 - BOOST * max(max(y.r, y.g), y.b));
+}
+
+half3 compress(half3 x) {
+    return sqrt(x / (1.0 + BOOST * max(max(x.r, x.g), x.b)));
+}
+
+// Accumulate one group of symmetric sub-blocks. 0 ≤ i ≤ j; k = √(i² + j²), in sub-blocks,
+// is computed by the generator script.
+void group(float i, float j, float k) {
+    // Coverage: a linear ramp 2 texels wide centred on d = R, clamp((R + 1 − d) / 2, 0, 1), d = 2k
+    float3 w = clamp(gHalf - k, 0.0, 1.0);
+
+    // Red's disc is the widest: if red is zero, all three are, and the group is skipped.
+    // The condition depends only on uniforms, so every fragment in a frame takes the same path.
+    if (w.r <= 0.0) return;
+
+    float2 p = float2(i, j) * 2.0;   // 2(i, j)
+    float2 q = float2(-j, i) * 2.0;  // rotated 90°
+    half3 s = expand(gCenter + p) + expand(gCenter - p)
+            + expand(gCenter + q) + expand(gCenter - q);
+    float n = 4.0;
+
+    // When i = 0 (on an axis) or i = j (on a diagonal), the mirror image across the diagonal
+    // coincides with the group itself and it has only 4 distinct sub-blocks; otherwise read the
+    // mirrored 4 as well.
+    if (i > 0.0 && i < j) {
+        p = p.yx;                    // 2(j, i)
+        q = float2(-i, j) * 2.0;     // rotated 90°
+        s += expand(gCenter + p) + expand(gCenter - p)
+           + expand(gCenter + q) + expand(gCenter - q);
+        n = 8.0;
+    }
+
+    gColor  += s * half3(w);
+    gWeight += n * w;
+}
+
+half4 main(float2 xy) {
+    gCenter = xy;
+    float alpha = in_crossFade;
+
+    // Recover SF's requested radius exactly from the step formula at n = 1,
+    // α·√(step² + ½) = ρ / (4√3), and map it linearly to the green disc radius at 1/4
+    float R = min(RADIUS_K * alpha * sqrt(in_blurOffset * in_blurOffset + 0.5), R_MAX);
+
+    // Axial chromatic aberration κ = 0.1: red's disc is 1.1×, blue's 0.9×
+    gHalf = R * float3(1.1, 1.0, 0.9) * 0.5 + 0.5;
+
+    // The centre sub-block (k = 0) is read once, with weight clamp(H, 0, 1) = min(H, 1)
+    gWeight = min(gHalf, 1.0);
+    gColor  = expand(gCenter) * half3(gWeight);
+
+    // 26 groups in order of distance, k < H_max = (12 × 1.1 + 1) / 2 = 7.1
+    //    i    j    k = √(i² + j²)
+    group(0.0, 1.0, 1.000);
+    group(1.0, 1.0, 1.414);
+    group(0.0, 2.0, 2.000);
+    group(1.0, 2.0, 2.236);
+    group(2.0, 2.0, 2.828);
+    group(0.0, 3.0, 3.000);
+    group(1.0, 3.0, 3.162);
+    group(2.0, 3.0, 3.606);
+    group(0.0, 4.0, 4.000);
+    group(1.0, 4.0, 4.123);
+    group(3.0, 3.0, 4.243);
+    group(2.0, 4.0, 4.472);
+    group(0.0, 5.0, 5.000);
+    group(3.0, 4.0, 5.000);
+    group(1.0, 5.0, 5.099);
+    group(2.0, 5.0, 5.385);
+    group(4.0, 4.0, 5.657);
+    group(3.0, 5.0, 5.831);
+    group(0.0, 6.0, 6.000);
+    group(1.0, 6.0, 6.083);
+    group(2.0, 6.0, 6.325);
+    group(4.0, 5.0, 6.403);
+    group(3.0, 6.0, 6.708);
+    group(0.0, 7.0, 7.000);
+    group(1.0, 7.0, 7.071);
+    group(5.0, 5.0, 7.071);
+
+    // Normalise per channel and encode back to 8 bits
+    half3 c = compress(gColor / half3(gWeight));
+
+    // Premultiplied output (α·c, α). SF draws it SrcOver onto s₀ (pass 1's 4×4 box average),
+    // giving α·disc + (1 − α)·box: a smooth fade-in at small radii.
+    return half4(c * half(alpha), half(alpha));
+}
+```
 
 ---
 

@@ -420,7 +420,7 @@ $$
 uniform shader child;uniform float in_blurOffset;uniform float in_crossFade;uniform float in_weightedCrossFade;half3 e(float2 p){half3 y=child.eval(p).rgb;y*=y;return y/(1.-.6*max(max(y.r,y.g),y.b));}float2 x;float H;half4 g(float u,float v,float k){float w=clamp(H-k,0.,1.);if(w<=0.)return half4(0.);float2 p=float2(u,v)*2.,q=float2(-v,u)*2.;half3 s=e(x+p)+e(x-p)+e(x+q)+e(x-q);float n=4.;if(u>0.&&u<v){p=p.yx;q=float2(-u,v)*2.;s+=e(x+p)+e(x-p)+e(x+q)+e(x-q);n=8.;}return half4(s*half(w),half(n*w));}half4 main(float2 xy){x=xy;float a=in_crossFade;H=min(.815*a*sqrt(in_blurOffset*in_blurOffset+.5),12.)*.5+.5;half4 S=g(0.,0.,0.)*.25;S+=g(0.,1.,1.);S+=g(1.,1.,1.4);S+=g(0.,2.,2.);S+=g(1.,2.,2.2);S+=g(2.,2.,2.8);S+=g(0.,3.,3.);S+=g(1.,3.,3.2);S+=g(2.,3.,3.6);S+=g(0.,4.,4.);S+=g(1.,4.,4.1);S+=g(3.,3.,4.2);S+=g(2.,4.,4.5);S+=g(0.,5.,5.);S+=g(3.,4.,5.);S+=g(1.,5.,5.1);S+=g(2.,5.,5.4);S+=g(4.,4.,5.7);S+=g(3.,5.,5.8);S+=g(0.,6.,6.);S+=g(1.,6.,6.1);S+=g(2.,6.,6.3);S+=g(4.,5.,6.4);half3 c=S.rgb/S.a;c=sqrt(c/(1.+.6*max(max(c.r,c.g),c.b)));return half4(c*half(a),half(a));}
 ```
 
-后来加入色差时，每组的权重从一个标量变成三个通道，组数也因红色圆盘更宽而增至 26 组，这段代码无论如何也放不下了。最终版本（1176 字节，距离保留三位小数，中心子块只读一次）被移到二进制第一个只读段末尾的零填充区，段长度随之扩大，创建字符串的三条指令也重新指向新地址——前面说的那几处结构，终究还是动了。代价换来的是带色差的光斑：SF 半径 102 时整条管线约 1.35–1.47 ms。
+后来加入色差时，每组的权重从一个标量变成三个通道，组数也因红色圆盘更宽而增至 26 组，这段代码无论如何也放不下了。最终版本（1176 字节，距离保留三位小数，中心子块只读一次）被移到二进制第一个只读段末尾的零填充区，段长度随之扩大，创建字符串的三条指令也重新指向新地址——前面说的那几处结构，终究还是动了。代价换来的是带色差的光斑：SF 半径 102 时整条管线约 1.35–1.47 ms。它的完整源码（连同前两遍）排版并加注释后附在文末。
 
 ### 为什么没有继续改控制流
 
@@ -453,6 +453,197 @@ uniform shader child;uniform float in_blurOffset;uniform float in_crossFade;unif
 在 120 Hz 下每帧的 GPU 预算是 8.33 ms。散焦模糊（SF 半径 102、色差 0.1）约占 1.4 ms，加上 SF 合成其余图层的 0.3–0.5 ms，仍为应用自身的渲染留下 6 ms 以上，而下拉通知栏时 SystemUI 的渲染一般在 1–3 ms。
 
 回头看，这个算法里没有任何新的数学：圆盘卷积、逆色调映射、金字塔、对称性都是教科书内容。真正决定结果的是几处工程判断——拒绝迭代以保住核的形状；拒绝稀疏采样以避免混叠；把每一次平均都放在正确的空间里；以及在固定的管线和 1093 字节的字符串里，找到恰好能放下这些想法的位置。
+
+## 附录：SurfaceFlinger 着色器源码
+
+下面是最终写进 SurfaceFlinger 的三段着色器（SkSL），含色差，对应“补丁后的管线”中的三遍。二进制里存的是删去空白、变量单字母的紧凑形式（分别为 278、260 与 1176 字节）；这里只做了排版、改名与注释，运算与原版逐条一致。第三段中的 26 行 `group(…)` 由生成脚本按距离排序输出，写进二进制前不需要手工修改。
+
+三段共用同一对颜色变换。`expand` 把 8 位编码值以 $$\gamma = 2$$ 解码（平方比 `pow(c, 2.2)` 便宜），再做逆色调映射 $$x = y/(1 - b\max y)$$，$$b = 0.6$$；`compress` 是它的逆。所有平均都在两者之间进行。
+
+### 第一遍 `sf_quarter`：全分辨率 → 1/4
+
+```glsl
+// 全分辨率 → s₀（1/4）：每个输出纹素是全分辨率 4×4 方块在 HDR 空间的平均。
+// 替换原版 KawaseBlurDualFilterV2 的第一次降采样。
+
+uniform shader child;  // 全分辨率图像；xy 已由 SF 变换到 1/4 坐标
+
+const half BOOST = 0.6;  // 高光扩展强度 b：亮度接近 1 的像素最多放大 1 / (1 − b) = 2.5 倍
+
+// 读一个点，解码并扩展到 HDR
+half3 expand(float2 p) {
+    half3 y = child.eval(p).rgb;
+    y *= y;                                            // sRGB → 线性，γ = 2 近似
+    return y / (1.0 - BOOST * max(max(y.r, y.g), y.b));  // 逆色调映射
+}
+
+// HDR → 8 位编码值
+half3 compress(half3 x) {
+    return sqrt(x / (1.0 + BOOST * max(max(x.r, x.g), x.b)));
+}
+
+half4 main(float2 xy) {
+    // 整体错开半个 1/4 纹素：让下一遍子块的中心恰好落在 1/4 纹素中心上。
+    // Lab 在最终放大时扣除这个偏移；SF 的合成没有对应参数，只能挪到第一遍。
+    xy -= 0.5;
+
+    // (±¼, ±¼) 是全分辨率的像素角点，每次读取由硬件双线性给出一个 2×2 平均；
+    // 四次读取再在 HDR 空间平均，合成 4×4 方块。
+    // 最内层的 2×2 仍是编码空间平均，Jensen 误差被限制在这个尺度上。
+    half3 c = expand(xy + float2( 0.25,  0.25))
+            + expand(xy + float2(-0.25, -0.25))
+            + expand(xy + float2( 0.25, -0.25))
+            + expand(xy + float2(-0.25,  0.25));
+
+    return half4(compress(c * 0.25), 1.0);
+}
+```
+
+### 第二遍 `sf_half`：子块图
+
+```glsl
+// s₀ → s₁（同为 1/4）：子块图 Q。纹素 p 存放以它为左上角的 2×2 子块
+// {p, p + (1,0), p + (0,1), p + (1,1)} 的 HDR 平均，供聚集时一次读出整个子块。
+// 替换原版的第二次降采样（缩放表改为 {4, 4, 4, 4} 后它不再降分辨率）。
+
+uniform shader child;  // s₀
+
+const half BOOST = 0.6;
+
+half3 expand(float2 p) {
+    half3 y = child.eval(p).rgb;
+    y *= y;
+    return y / (1.0 - BOOST * max(max(y.r, y.g), y.b));
+}
+
+half3 compress(half3 x) {
+    return sqrt(x / (1.0 + BOOST * max(max(x.r, x.g), x.b)));
+}
+
+half4 main(float2 xy) {
+    // xy 是纹素中心，整数偏移读到的是相邻纹素的中心：不经过双线性插值
+    half3 c = expand(xy)
+            + expand(xy + float2(1.0, 1.0))
+            + expand(xy + float2(1.0, 0.0))
+            + expand(xy + float2(0.0, 1.0));
+
+    return half4(compress(c * 0.25), 1.0);
+}
+```
+
+### 第三遍 `sf_gather`：圆盘聚集
+
+```glsl
+// s₁ → s₀（1/4）：在子块图上做圆盘聚集，带轴向色差。替换原版的上采样遍。
+// 子块 2(i, j) 与 2(±i, ±j)、2(±j, ±i) 到圆心的距离相同（2√(i² + j²) 纹素），
+// 共享一个权重：圆盘按 8 重对称展开为 26 组，距离全部是编译期常量。
+
+uniform shader child;               // s₁：子块图
+uniform float in_blurOffset;        // 原版的 step
+uniform float in_crossFade;         // 原版的 α
+uniform float in_weightedCrossFade; // 不再使用；SF 按名字设置它，必须保留声明
+
+const half  BOOST    = 0.6;
+const float R_MAX    = 12.0;  // 绿色圆盘的最大半径，1/4 纹素：ρ = 102 时为 48 px
+const float RADIUS_K = 0.815; // ≈ (48 / 102)·√3，见“半径与淡入的映射”
+
+// main 设置、group() 读写的全局状态，省去每次调用的参数
+float2 gCenter;  // 当前片元在 s₁ 中的位置
+float3 gHalf;    // 各通道的 H = (R + 1) / 2，以子块（2 纹素）为单位
+half3  gColor;   // 逐通道的 Σ 权重 × 颜色
+float3 gWeight;  // 逐通道的 Σ 权重
+
+half3 expand(float2 p) {
+    half3 y = child.eval(p).rgb;
+    y *= y;
+    return y / (1.0 - BOOST * max(max(y.r, y.g), y.b));
+}
+
+half3 compress(half3 x) {
+    return sqrt(x / (1.0 + BOOST * max(max(x.r, x.g), x.b)));
+}
+
+// 累加一组对称的子块。0 ≤ i ≤ j；k = √(i² + j²) 由生成脚本算好，以子块为单位。
+void group(float i, float j, float k) {
+    // 覆盖率：以 d = R 为中点、宽 2 纹素的线性斜坡 clamp((R + 1 − d) / 2, 0, 1)，d = 2k
+    float3 w = clamp(gHalf - k, 0.0, 1.0);
+
+    // 红色圆盘最宽，红色为零则三个通道都为零，整组跳过。
+    // 条件只依赖 uniform，同一帧内所有片元走同一条路径，没有分支发散。
+    if (w.r <= 0.0) return;
+
+    float2 p = float2(i, j) * 2.0;   // 2(i, j)
+    float2 q = float2(-j, i) * 2.0;  // 旋转 90°
+    half3 s = expand(gCenter + p) + expand(gCenter - p)
+            + expand(gCenter + q) + expand(gCenter - q);
+    float n = 4.0;
+
+    // i = 0（坐标轴上）或 i = j（对角线上）时，关于对角线的镜像与自身重合，
+    // 组内只有 4 个不同子块；否则再读镜像的 4 个。
+    if (i > 0.0 && i < j) {
+        p = p.yx;                    // 2(j, i)
+        q = float2(-i, j) * 2.0;     // 旋转 90°
+        s += expand(gCenter + p) + expand(gCenter - p)
+           + expand(gCenter + q) + expand(gCenter - q);
+        n = 8.0;
+    }
+
+    gColor  += s * half3(w);
+    gWeight += n * w;
+}
+
+half4 main(float2 xy) {
+    gCenter = xy;
+    float alpha = in_crossFade;
+
+    // 由 n = 1 时的 step 公式精确反解 SF 请求的半径：α·√(step² + ½) = ρ / (4√3)，
+    // 再线性映射为 1/4 级上的绿色圆盘半径
+    float R = min(RADIUS_K * alpha * sqrt(in_blurOffset * in_blurOffset + 0.5), R_MAX);
+
+    // 轴向色差 κ = 0.1：红色圆盘 1.1 倍，蓝色 0.9 倍
+    gHalf = R * float3(1.1, 1.0, 0.9) * 0.5 + 0.5;
+
+    // 中心子块（k = 0）只读一次，权重 clamp(H, 0, 1) = min(H, 1)
+    gWeight = min(gHalf, 1.0);
+    gColor  = expand(gCenter) * half3(gWeight);
+
+    // 26 组，按距离递增，k < H_max = (12 × 1.1 + 1) / 2 = 7.1
+    //    i    j    k = √(i² + j²)
+    group(0.0, 1.0, 1.000);
+    group(1.0, 1.0, 1.414);
+    group(0.0, 2.0, 2.000);
+    group(1.0, 2.0, 2.236);
+    group(2.0, 2.0, 2.828);
+    group(0.0, 3.0, 3.000);
+    group(1.0, 3.0, 3.162);
+    group(2.0, 3.0, 3.606);
+    group(0.0, 4.0, 4.000);
+    group(1.0, 4.0, 4.123);
+    group(3.0, 3.0, 4.243);
+    group(2.0, 4.0, 4.472);
+    group(0.0, 5.0, 5.000);
+    group(3.0, 4.0, 5.000);
+    group(1.0, 5.0, 5.099);
+    group(2.0, 5.0, 5.385);
+    group(4.0, 4.0, 5.657);
+    group(3.0, 5.0, 5.831);
+    group(0.0, 6.0, 6.000);
+    group(1.0, 6.0, 6.083);
+    group(2.0, 6.0, 6.325);
+    group(4.0, 5.0, 6.403);
+    group(3.0, 6.0, 6.708);
+    group(0.0, 7.0, 7.000);
+    group(1.0, 7.0, 7.071);
+    group(5.0, 5.0, 7.071);
+
+    // 逐通道归一化，回到 8 位编码
+    half3 c = compress(gColor / half3(gWeight));
+
+    // 预乘输出 (α·c, α)。SF 以 SrcOver 叠到 s₀（第一遍的 4×4 方块平均）上，
+    // 得到 α·圆盘 + (1 − α)·方块：小半径时平滑地淡入。
+    return half4(c * half(alpha), half(alpha));
+}
+```
 
 ---
 

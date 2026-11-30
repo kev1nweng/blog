@@ -1,0 +1,20 @@
+---
+import { AUTHOR, LINKS } from '@/consts';
+import { localize, t, type Locale } from '@/i18n';
+
+interface Props {
+	locale: Locale;
+}
+
+const { locale } = Astro.props;
+const text = t(locale);
+---
+
+<footer class="page mt-32 flex items-center justify-between pb-12 text-sm text-muted-foreground">
+	<p>© {new Date().getFullYear()} {AUTHOR}</p>
+	<nav class="flex gap-5">
+		<a href={LINKS.github} class="transition-colors hover:text-foreground">GitHub</a>
+		<a href={LINKS.x} class="transition-colors hover:text-foreground">X</a>
+		<a href={localize('/rss.xml', locale)} class="transition-colors hover:text-foreground">{text.rss}</a>
+	</nav>
+</footer>

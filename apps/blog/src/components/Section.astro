@@ -1,0 +1,14 @@
+---
+/** A home-page section: small label in a sticky left column, content on the right. */
+interface Props {
+	label: string;
+	id?: string;
+}
+
+const { label, id } = Astro.props;
+---
+
+<section id={id} class="grid scroll-mt-20 gap-x-12 border-t py-10 md:grid-cols-[6rem_minmax(0,1fr)] md:py-14">
+	<h2 class="pb-6 font-mono text-sm text-muted-foreground md:sticky md:top-24 md:self-start">{label}</h2>
+	<div class="min-w-0"><slot /></div>
+</section>

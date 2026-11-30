@@ -1,0 +1,41 @@
+---
+import { Image } from 'astro:assets';
+import { formatDate, type Locale } from '@/i18n';
+import { postUrl, type Post } from '@/lib/posts';
+
+interface Props {
+	post: Post;
+	locale: Locale;
+	/** Date style: `day` when the year is shown elsewhere. */
+	date?: 'full' | 'day';
+}
+
+const { post, locale, date = 'day' } = Astro.props;
+const { title, description, pubDate, cover } = post.data;
+const thumb = 'aspect-video w-full rounded-2xl ring-1 ring-foreground/5 dark:ring-foreground/10';
+---
+
+<a
+	href={postUrl(post)}
+	class="group -mx-4 grid gap-4 rounded-4xl p-4 transition-colors hover:bg-muted sm:grid-cols-[13rem_minmax(0,1fr)] sm:items-center sm:gap-8"
+>
+	{
+		cover ? (
+			<Image src={cover} alt="" widths={[416, 640, 832]} sizes="(min-width: 640px) 13rem, 100vw" class:list={[thumb, 'object-cover']} />
+		) : (
+			<div
+				aria-hidden="true"
+				class:list={[thumb, 'flex items-center justify-center bg-muted transition-colors group-hover:bg-background']}
+			>
+				<span class="text-5xl font-semibold text-foreground/15">{[...title][0]}</span>
+			</div>
+		)
+	}
+	<div class="flex min-w-0 flex-col gap-1.5">
+		<time datetime={pubDate.toISOString()} class="text-sm text-muted-foreground tabular-nums">
+			{formatDate(pubDate, locale, date)}
+		</time>
+		<h3 class="text-lg font-medium tracking-tight text-balance">{title}</h3>
+		<p class="line-clamp-2 text-sm text-pretty text-muted-foreground">{description}</p>
+	</div>
+</a>

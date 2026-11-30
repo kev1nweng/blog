@@ -1,0 +1,36 @@
+---
+import { localize, locales, t, type Locale } from '@/i18n';
+import Base from '@/layouts/Base.astro';
+import { getPosts, getTags, tagUrl } from '@/lib/posts';
+
+interface Props {
+	locale: Locale;
+}
+
+const { locale } = Astro.props;
+const text = t(locale);
+const tags = getTags(await getPosts(locale));
+const alternates = Object.fromEntries(locales.map((l) => [l, localize('/tags/', l)]));
+---
+
+<Base title={text.tags} description={text.tags} alternates={alternates}>
+	<h1 class="pt-20 pb-16 text-6xl font-semibold tracking-tighter sm:text-8xl md:pt-32">{text.tags}</h1>
+	{
+		tags.length === 0 ? (
+			<p class="text-muted-foreground">{text.noPosts}</p>
+		) : (
+			<ul class="flex flex-wrap gap-x-8 gap-y-5">
+				{tags.map((tag) => (
+					<li>
+						<a href={tagUrl(tag.name, locale)} class="group flex items-baseline gap-2">
+							<span class="text-2xl font-medium tracking-tight underline decoration-transparent underline-offset-4 transition-colors group-hover:decoration-foreground sm:text-3xl">
+								{tag.name}
+							</span>
+							<span class="text-sm text-muted-foreground tabular-nums">{tag.count}</span>
+						</a>
+					</li>
+				))}
+			</ul>
+		)
+	}
+</Base>

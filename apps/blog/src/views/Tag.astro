@@ -1,0 +1,28 @@
+---
+import { ArrowLeftIcon } from 'lucide-react';
+import PostIndex from '@/components/PostIndex.astro';
+import { localize, t, type Locale } from '@/i18n';
+import Base from '@/layouts/Base.astro';
+import type { Post } from '@/lib/posts';
+
+interface Props {
+	locale: Locale;
+	tag: string;
+	posts: Post[];
+}
+
+const { locale, tag, posts } = Astro.props;
+const text = t(locale);
+---
+
+<Base title={tag} description={text.tagDescription(tag)}>
+	<section class="flex flex-col gap-6 pt-20 pb-16 md:pt-32">
+		<a href={localize('/tags/', locale)} class="flex w-fit items-center gap-1.5 text-sm text-muted-foreground transition-colors hover:text-foreground">
+			<ArrowLeftIcon className="size-4" />
+			{text.tags}
+		</a>
+		<h1 class="text-6xl font-semibold tracking-tighter text-balance sm:text-8xl">{tag}</h1>
+		<p class="text-muted-foreground">{text.postCount(posts.length)}</p>
+	</section>
+	<PostIndex posts={posts} locale={locale} />
+</Base>

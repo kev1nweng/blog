@@ -1,8 +1,15 @@
 ---
-import PostList from '../components/PostList.astro';
-import Base from '../layouts/Base.astro';
-import { localize, locales, t, type Locale } from '../i18n';
-import { getPosts, getTopics, topicUrl } from '../lib/posts';
+import { ArrowRightIcon, ArrowUpRightIcon, RssIcon } from 'lucide-react';
+import PostRow from '@/components/PostRow.astro';
+import ProjectCard from '@/components/ProjectCard.astro';
+import Section from '@/components/Section.astro';
+import { badgeVariants } from '@/components/ui/badge';
+import { buttonVariants } from '@/components/ui/button';
+import { LINKS } from '@/consts';
+import { projects, stack } from '@/data/profile';
+import { localize, locales, t, type Locale } from '@/i18n';
+import Base from '@/layouts/Base.astro';
+import { getPosts } from '@/lib/posts';
 
 interface Props {
 	locale: Locale;
@@ -10,23 +17,67 @@ interface Props {
 
 const { locale } = Astro.props;
 const text = t(locale);
-const posts = await getPosts(locale);
-const topics = getTopics(posts, locale);
+const latest = (await getPosts(locale)).slice(0, 5);
 const alternates = Object.fromEntries(locales.map((l) => [l, localize('/', l)]));
+const link = (href: string, label: string) =>
+	`<a href="${href}" class="font-medium text-foreground underline decoration-foreground/30 underline-offset-4 transition-colors hover:decoration-foreground">${label}</a>`;
+const intro = text.intro.replace('{aldine}', link(LINKS.aldine, 'Aldine Labs')).replace('{pine}', link(LINKS.pine[locale], 'Pine'));
 ---
 
 <Base title={text.siteTitle} description={text.siteDescription} alternates={alternates}>
-	<h1>{text.siteTitle}</h1>
-	{
-		topics.length > 0 && (
-			<nav aria-label={text.topics}>
-				{topics.map((topic) => (
-					<a href={topicUrl(topic.name, locale)}>
-						{topic.label} ({topic.count})
-					</a>
-				))}
-			</nav>
-		)
-	}
-	<PostList posts={posts} locale={locale} />
+	<section class="flex flex-col items-start gap-8 pt-20 pb-20 md:pt-32 md:pb-28">
+		<h1 class="text-6xl font-semibold tracking-tighter text-balance sm:text-8xl">{text.siteDescription}</h1>
+		<p class="text-lg leading-relaxed text-pretty text-muted-foreground" set:html={intro} />
+		<div class="flex flex-wrap gap-2">
+			<a href={LINKS.github} class={buttonVariants()}>GitHub <ArrowUpRightIcon data-icon="inline-end" /></a>
+			<a href={LINKS.x} class={buttonVariants({ variant: 'outline' })}>X <ArrowUpRightIcon data-icon="inline-end" /></a>
+			<a href={localize('/rss.xml', locale)} class={buttonVariants({ variant: 'outline' })}>
+				<RssIcon data-icon="inline-start" />
+				{text.rss}
+			</a>
+		</div>
+	</section>
+
+	<Section label={text.projects} id="projects">
+		<div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+			{projects.map((project) => <ProjectCard project={project} locale={locale} />)}
+		</div>
+	</Section>
+
+	<Section label={text.stack} id="stack">
+		<dl class="flex flex-col">
+			{
+				stack.map((group) => (
+					<div class="grid gap-3 border-b py-4 first:pt-0 last:border-0 sm:grid-cols-[7rem_minmax(0,1fr)] sm:items-baseline">
+						<dt class="text-sm font-medium">{group.label[locale]}</dt>
+						<dd class="flex flex-wrap gap-1.5">
+							{group.items.map((item) => (
+								<span class={badgeVariants({ variant: 'secondary', className: 'h-6 px-2.5 text-[13px]' })}>{item}</span>
+							))}
+						</dd>
+					</div>
+				))
+			}
+		</dl>
+	</Section>
+
+	<Section label={text.latest} id="posts">
+		{
+			latest.length === 0 ? (
+				<p class="text-muted-foreground">{text.noPosts}</p>
+			) : (
+				<ol class="flex flex-col">
+					{latest.map((post) => (
+						<li>
+							<PostRow post={post} locale={locale} date="full" />
+						</li>
+					))}
+				</ol>
+			)
+		}
+		<a href={localize('/posts/', locale)} class={buttonVariants({ variant: 'ghost', className: 'mt-4 -ml-3' })}>
+			{text.allPosts}
+			<ArrowRightIcon data-icon="inline-end" />
+		</a>
+	</Section>
 </Base>

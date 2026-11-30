@@ -1,11 +1,16 @@
 ---
 import { buttonVariants } from '@/components/ui/button';
-import Base from '@/layouts/Base.astro';
 import { defaultLocale, localize, t } from '@/i18n';
+import Base from '@/layouts/Base.astro';
+
+const text = t(defaultLocale);
 ---
 
-<Base title={t(defaultLocale).notFound} description={t(defaultLocale).notFound} noindex>
-	<h1>404</h1>
-	<p>{t(defaultLocale).notFound}</p>
-	<a href={localize('/', defaultLocale)} class={buttonVariants()}>{t(defaultLocale).home}</a>
+<Base title={text.notFound} description={text.notFoundHint} noindex>
+	<section class="flex flex-col items-start gap-6 pt-20 md:pt-32">
+		<p class="font-mono text-sm text-muted-foreground">404</p>
+		<h1 class="text-6xl font-semibold tracking-tighter text-balance sm:text-8xl">{text.notFound}</h1>
+		<p class="text-lg text-muted-foreground">{text.notFoundHint}</p>
+		<a href={localize('/', defaultLocale)} class={buttonVariants()}>{text.backHome}</a>
+	</section>
 </Base>

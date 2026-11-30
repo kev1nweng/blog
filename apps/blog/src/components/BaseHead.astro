@@ -1,6 +1,7 @@
 ---
 import '../styles/global.css';
 import 'katex/dist/katex.min.css';
+import { AUTHOR } from '../consts';
 import { defaultLocale, languageTag, localeFromUrl, localize, t, type Locale } from '../i18n';
 
 interface Props {
@@ -8,11 +9,13 @@ interface Props {
 	description: string;
 	/** Same page in each locale, for hreflang. */
 	alternates?: Partial<Record<Locale, string>>;
-	type?: 'website' | 'article';
+	article?: { published: Date; modified?: Date; tags: string[] };
+	/** Share image, root-relative or absolute. */
+	image?: string;
 	noindex?: boolean;
 }
 
-const { title, description, alternates = {}, type = 'website', noindex = false } = Astro.props;
+const { title, description, alternates = {}, article, image, noindex = false } = Astro.props;
 const locale = localeFromUrl(Astro.url);
 const siteTitle = t(locale).siteTitle;
 const pageTitle = title === siteTitle ? title : `${title} · ${siteTitle}`;
@@ -30,11 +33,47 @@ const languages = Object.entries(alternates) as [Locale, string][];
 {languages.length > 1 && languages.map(([l, href]) => <link rel="alternate" hreflang={languageTag[l]} href={new URL(href, Astro.site)} />)}
 {languages.length > 1 && alternates[defaultLocale] && <link rel="alternate" hreflang="x-default" href={new URL(alternates[defaultLocale], Astro.site)} />}
 <meta name="generator" content={Astro.generator} />
+<meta name="author" content={AUTHOR} />
 
 <title>{pageTitle}</title>
 <meta name="description" content={description} />
-<meta property="og:type" content={type} />
+<meta property="og:type" content={article ? 'article' : 'website'} />
+<meta property="og:locale" content={languageTag[locale].replace('-', '_')} />
 <meta property="og:site_name" content={siteTitle} />
 <meta property="og:url" content={canonicalURL} />
 <meta property="og:title" content={pageTitle} />
 <meta property="og:description" content={description} />
+{image && <meta property="og:image" content={new URL(image, Astro.site)} />}
+{
+	article && (
+		<>
+			<meta property="article:published_time" content={article.published.toISOString()} />
+			{article.modified && <meta property="article:modified_time" content={article.modified.toISOString()} />}
+			{article.tags.map((tag) => <meta property="article:tag" content={tag} />)}
+		</>
+	)
+}
+<meta name="twitter:card" content={image ? 'summary_large_image' : 'summary'} />
+
+<script is:inline>
+	(() => {
+		// Apply the theme before first paint. `window.__setTheme` is used by the theme toggle.
+		const media = matchMedia('(prefers-color-scheme: dark)');
+		const apply = (choice) => {
+			document.documentElement.classList.toggle('dark', choice === 'dark' || (choice !== 'light' && media.matches));
+			document.documentElement.dataset.theme = choice;
+		};
+		let stored = null;
+		try {
+			stored = localStorage.getItem('theme');
+		} catch {}
+		apply(stored === 'light' || stored === 'dark' ? stored : 'system');
+		media.addEventListener('change', () => apply(document.documentElement.dataset.theme));
+		window.__setTheme = (choice) => {
+			try {
+				choice === 'system' ? localStorage.removeItem('theme') : localStorage.setItem('theme', choice);
+			} catch {}
+			apply(choice);
+		};
+	})();
+</script>

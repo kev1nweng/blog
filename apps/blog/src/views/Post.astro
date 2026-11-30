@@ -1,36 +1,141 @@
 ---
-import { Image } from 'astro:assets';
+import { ArrowLeftIcon, ArrowRightIcon } from 'lucide-react';
+import { getImage, Image } from 'astro:assets';
 import { render } from 'astro:content';
-import Base from '../layouts/Base.astro';
-import { formatDate, t, topicName, type Locale } from '../i18n';
-import { postLocale, postUrl, readingTime, topicUrl, type Post } from '../lib/posts';
+import { badgeVariants } from '@/components/ui/badge';
+import { Separator } from '@/components/ui/separator';
+import { formatDate, languageTag, t, type Locale } from '@/i18n';
+import Base from '@/layouts/Base.astro';
+import { postLocale, postUrl, readingTime, tagUrl, type Post } from '@/lib/posts';
 
 interface Props {
 	post: Post;
+	newer?: Post;
+	older?: Post;
 	translations: Post[];
 }
 
-const { post, translations } = Astro.props;
+const { post, newer, older, translations } = Astro.props;
 const locale = postLocale(post);
 const text = t(locale);
-const { Content } = await render(post);
+const { Content, headings } = await render(post);
+const toc = headings.filter((h) => h.depth === 2 || h.depth === 3);
+// With an outline the body shares the row with it; without one it takes the full content width.
+const hasToc = toc.length > 1;
 const alternates: Partial<Record<Locale, string>> = { [locale]: postUrl(post) };
 for (const tr of translations) alternates[postLocale(tr)] = postUrl(tr);
-const { title, description, pubDate, updatedDate, category, heroImage } = post.data;
+const translation = translations[0];
+const { title, description, pubDate, updatedDate, tags, cover, coverAlt } = post.data;
+const shareImage = cover ? (await getImage({ src: cover, width: 1200, format: 'jpg' })).src : undefined;
+const neighbours = [
+	{ post: newer, label: text.newer, side: 'start' },
+	{ post: older, label: text.older, side: 'end' },
+] as const;
 ---
 
-<Base title={title} description={description} alternates={alternates} type="article">
-	<article>
-		<header>
-			<a href={topicUrl(category, locale)}>{topicName(category, locale)}</a>
-			<h1>{title}</h1>
-			<p>
+<Base title={title} description={description} alternates={alternates} article={{ published: pubDate, modified: updatedDate, tags }} image={shareImage}>
+	<article
+		class:list={['grid grid-cols-[minmax(0,1fr)] gap-x-16 pt-16 md:pt-24', hasToc && 'lg:grid-cols-[minmax(0,1fr)_14rem]']}
+	>
+		<header class="flex max-w-3xl flex-col gap-6 pb-12 col-span-full">
+			<div class="flex flex-wrap items-center gap-x-3 gap-y-2 text-sm text-muted-foreground">
 				<time datetime={pubDate.toISOString()}>{formatDate(pubDate, locale)}</time>
-				{updatedDate && <span>{text.updated} <time datetime={updatedDate.toISOString()}>{formatDate(updatedDate, locale)}</time></span>}
+				<span aria-hidden="true">·</span>
 				<span>{text.minRead(readingTime(post))}</span>
-			</p>
-			{heroImage && <Image src={heroImage} alt="" />}
+				{
+					updatedDate && (
+						<>
+							<span aria-hidden="true">·</span>
+							<span>{text.updated(formatDate(updatedDate, locale))}</span>
+						</>
+					)
+				}
+			</div>
+			<h1 class="text-4xl font-semibold tracking-tighter text-balance sm:text-6xl">{title}</h1>
+			<p class="text-xl text-pretty text-muted-foreground">{description}</p>
+			{
+				(tags.length > 0 || translation) && (
+					<div class="flex flex-wrap items-center gap-2">
+						{tags.map((tag) => (
+							<a href={tagUrl(tag, locale)} class={badgeVariants({ variant: 'secondary' })}>
+								{tag}
+							</a>
+						))}
+						{translation && (
+							<a
+								href={postUrl(translation)}
+								hreflang={languageTag[postLocale(translation)]}
+								class={badgeVariants({ variant: 'outline' })}
+							>
+								{text.alsoIn}
+							</a>
+						)}
+					</div>
+				)
+			}
 		</header>
-		<Content />
+
+		{
+			cover ? (
+				<Image
+					src={cover}
+					alt={coverAlt}
+					widths={[640, 960, 1280, 1920]}
+					sizes="(min-width: 1152px) 1104px, 100vw"
+					loading="eager"
+					fetchpriority="high"
+					class="aspect-video w-full rounded-4xl object-cover ring-1 ring-foreground/5 col-span-full dark:ring-foreground/10"
+				/>
+			) : (
+				<Separator className="col-span-full" />
+			)
+		}
+
+		<div class:list={['prose min-w-0 pt-12 prose-lg prose-headings:font-semibold', hasToc ? 'max-w-3xl' : 'max-w-none']}>
+			<Content />
+		</div>
+
+		{
+			hasToc && (
+				<aside class="hidden pt-12 lg:block">
+					<nav class="sticky top-28 flex flex-col gap-3 text-sm" aria-label={text.onThisPage}>
+						<p class="font-medium">{text.onThisPage}</p>
+						{toc.map((h) => (
+							<a
+								href={`#${h.slug}`}
+								class:list={['text-muted-foreground transition-colors hover:text-foreground', h.depth === 3 && 'pl-3']}
+							>
+								{h.text}
+							</a>
+						))}
+					</nav>
+				</aside>
+			)
+		}
 	</article>
+
+	{
+		(newer || older) && (
+			<nav class="mt-24 grid gap-4 sm:grid-cols-2">
+				{neighbours.map(({ post: p, label, side }) =>
+					p ? (
+						<a
+							href={postUrl(p)}
+							class:list={[
+								'group flex flex-col gap-2 rounded-3xl border p-5 transition-colors hover:bg-muted',
+								side === 'end' && 'sm:col-start-2 sm:items-end sm:text-right',
+							]}
+						>
+							<span class="flex items-center gap-1.5 text-sm text-muted-foreground">
+								{side === 'start' && <ArrowLeftIcon className="size-4 transition-transform group-hover:-translate-x-0.5" />}
+								{label}
+								{side === 'end' && <ArrowRightIcon className="size-4 transition-transform group-hover:translate-x-0.5" />}
+							</span>
+							<span class="font-medium tracking-tight text-balance">{p.data.title}</span>
+						</a>
+					) : null,
+				)}
+			</nav>
+		)
+	}
 </Base>

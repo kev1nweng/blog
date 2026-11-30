@@ -1,0 +1,38 @@
+---
+/** Posts grouped by year: the year sits in a sticky left column, each post is one row. */
+import PostRow from '@/components/PostRow.astro';
+import { Separator } from '@/components/ui/separator';
+import { t, type Locale } from '@/i18n';
+import { byYear, type Post } from '@/lib/posts';
+
+interface Props {
+	posts: Post[];
+	locale: Locale;
+}
+
+const { posts, locale } = Astro.props;
+---
+
+{
+	posts.length === 0 ? (
+		<p class="text-muted-foreground">{t(locale).noPosts}</p>
+	) : (
+		<div class="flex flex-col">
+			{byYear(posts).map(([year, group], i) => (
+				<section class="grid gap-x-12 md:grid-cols-[6rem_minmax(0,1fr)]">
+					{i > 0 && <Separator className="md:col-span-2" />}
+					<h2 class="pt-8 pb-2 font-mono text-sm text-muted-foreground tabular-nums md:sticky md:top-16 md:self-start md:pb-8">
+						{year}
+					</h2>
+					<ol class="flex flex-col py-4 md:py-6">
+						{group.map((post) => (
+							<li>
+								<PostRow post={post} locale={locale} />
+							</li>
+						))}
+					</ol>
+				</section>
+			))}
+		</div>
+	)
+}

@@ -1,0 +1,11 @@
+---
+import type { InferGetStaticPropsType } from 'astro';
+import { tagPaths } from '@/lib/routes';
+import TagView from '@/views/Tag.astro';
+
+export const getStaticPaths = () => tagPaths('en');
+
+type Props = InferGetStaticPropsType<typeof getStaticPaths>;
+---
+
+<TagView {...(Astro.props as Props)} />

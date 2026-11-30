@@ -1,0 +1,71 @@
+---
+import { buttonVariants } from '@/components/ui/button';
+import Search from '@/components/site/Search';
+import ThemeToggle from '@/components/site/ThemeToggle';
+import { formatDate, languageShort, languageTag, localize, locales, t, type Locale } from '@/i18n';
+import { getPosts, postUrl } from '@/lib/posts';
+
+interface Props {
+	locale: Locale;
+	alternates: Partial<Record<Locale, string>>;
+}
+
+const { locale, alternates } = Astro.props;
+const text = t(locale);
+const other = locales.find((l) => l !== locale)!;
+const searchIndex = (await getPosts(locale)).map((post) => ({
+	title: post.data.title,
+	description: post.data.description,
+	url: postUrl(post),
+	date: formatDate(post.data.pubDate, locale),
+	tags: post.data.tags,
+}));
+const path = Astro.url.pathname;
+const nav = [
+	{ href: localize('/posts/', locale), label: text.posts, active: path.startsWith(localize('/posts/', locale)) },
+	{ href: localize('/tags/', locale), label: text.tags, active: path.startsWith(localize('/tags/', locale)) },
+];
+---
+
+<header class="sticky top-0 z-40 border-b border-transparent bg-background/80 backdrop-blur-lg supports-backdrop-filter:bg-background/60 [&.scrolled]:border-border" data-header>
+	<div class="page flex h-16 items-center gap-6">
+		<a href={localize('/', locale)} class="text-[15px] font-semibold tracking-tight">{text.siteTitle}</a>
+		<nav class="flex items-center gap-5 text-sm">
+			{
+				nav.map((item) => (
+					<a
+						href={item.href}
+						aria-current={item.active ? 'page' : undefined}
+						class="text-muted-foreground transition-colors hover:text-foreground aria-[current=page]:text-foreground"
+					>
+						{item.label}
+					</a>
+				))
+			}
+		</nav>
+		<div class="ml-auto flex items-center gap-1">
+			<Search
+				client:load
+				posts={searchIndex}
+				labels={{ search: text.search, placeholder: text.searchPlaceholder, empty: text.searchEmpty, posts: text.posts }}
+			/>
+			<a
+				href={alternates[other] ?? localize('/', other)}
+				hreflang={languageTag[other]}
+				lang={languageTag[other]}
+				title={text.switchLanguage}
+				class={buttonVariants({ variant: 'ghost', size: 'icon-sm', className: 'ml-1 text-xs' })}
+			>
+				{languageShort[other]}
+			</a>
+			<ThemeToggle client:load labels={{ theme: text.theme, light: text.light, dark: text.dark, system: text.system }} />
+		</div>
+	</div>
+</header>
+
+<script>
+	const header = document.querySelector('[data-header]');
+	const update = () => header?.classList.toggle('scrolled', window.scrollY > 8);
+	update();
+	window.addEventListener('scroll', update, { passive: true });
+</script>

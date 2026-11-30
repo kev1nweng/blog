@@ -1,0 +1,42 @@
+---
+import { cn } from 'cn';
+import { ArrowUpRightIcon } from 'lucide-react';
+import { badgeVariants } from '@/components/ui/badge';
+import { Card, CardDescription, CardFooter, CardHeader, CardTitle } from '@/components/ui/card';
+import type { Project } from '@/data/profile';
+import { t, type Locale } from '@/i18n';
+
+interface Props {
+	project: Project;
+	locale: Locale;
+}
+
+const { project, locale } = Astro.props;
+const text = t(locale);
+const site = project.site?.replace('{locale}', locale);
+---
+
+<Card className={cn('group/project relative h-full transition-shadow hover:shadow-lg hover:ring-foreground/15', project.featured && 'sm:col-span-2 lg:row-span-2')}>
+	<CardHeader className="gap-3">
+		<div class="flex items-center justify-between gap-3">
+			<CardTitle className={cn('tracking-tight', project.featured ? 'text-3xl font-semibold sm:text-4xl' : 'text-lg font-semibold')}>
+				<a href={site ?? project.href} class="after:absolute after:inset-0 after:rounded-[inherit] focus-visible:outline-none">
+					{project.name}
+				</a>
+			</CardTitle>
+			<ArrowUpRightIcon className="size-5 text-muted-foreground transition-transform group-hover/project:translate-x-0.5 group-hover/project:-translate-y-0.5 group-hover/project:text-foreground" />
+		</div>
+		<CardDescription className={cn('text-pretty', project.featured && 'max-w-xl text-base')}>{project.description[locale]}</CardDescription>
+	</CardHeader>
+	<CardFooter className="mt-auto flex-wrap gap-1.5">
+		{project.stack.map((item) => <span class={badgeVariants({ variant: 'secondary' })}>{item}</span>)}
+		{project.note && <span class={badgeVariants({ variant: 'outline' })}>{project.note[locale]}</span>}
+		{
+			site && (
+				<a href={project.href} class="relative z-10 ml-auto text-xs text-muted-foreground transition-colors hover:text-foreground">
+					{text.viewSource}
+				</a>
+			)
+		}
+	</CardFooter>
+</Card>

@@ -53,7 +53,7 @@ import { CaTable, SfBenchTable, SfPipeline } from '@/components/lens-blur/Tables
 
 ### 离焦的点扩散函数
 
-在薄透镜模型中，物距为 $$d$$ 的点在对焦于 $$d_f$$ 的成像面上形成一个弥散圆，其直径为
+在薄透镜模型中，物距为 $$d$$ 的点在对焦于 $$d_f$$ 的成像面上形成一个弥散圆<sup>1</sup>，其直径为
 
 $$
 c = A \, \frac{|d - d_f|}{d} \, \frac{f}{d_f - f},
@@ -75,7 +75,7 @@ $$
 
 ### 迭代小核与中心极限定理
 
-Kawase 一类方法的效率来自迭代：每一遍只读 5 到 9 个样本，但多遍串联之后，总的等效核是各遍小核的卷积
+Kawase<sup>2</sup> 一类方法的效率来自迭代：每一遍只读 5 到 9 个样本，但多遍串联之后，总的等效核是各遍小核的卷积
 
 $$
 h_{\text{Kawase}} = k_1 * k_2 * \cdots * k_n .
@@ -89,7 +89,7 @@ $$
 
 <KernelProfile client:visible n={2} />
 
-具体到 Dual Kawase（Bjørge, SIGGRAPH 2015）：下采样一遍把分辨率减半，每个输出读 5 次——中心权重 $$\tfrac12$$，四个对角各 $$\tfrac18$$；上采样一遍把分辨率加倍，读 8 次——轴向 4 点各 $$\tfrac1{12}$$、对角 4 点各 $$\tfrac16$$。设偏移为 $$o$$ 个纹素，
+具体到 Dual Kawase（Bjørge, SIGGRAPH 2015）<sup>3</sup>：下采样一遍把分辨率减半，每个输出读 5 次——中心权重 $$\tfrac12$$，四个对角各 $$\tfrac18$$；上采样一遍把分辨率加倍，读 8 次——轴向 4 点各 $$\tfrac1{12}$$、对角 4 点各 $$\tfrac16$$。设偏移为 $$o$$ 个纹素，
 
 $$
 \begin{aligned}
@@ -113,7 +113,7 @@ E(\mathbf{c}) = \frac{\mathbf{c}^{2}}{1 - b\,\max_k c_k^{2}}, \qquad
 E^{-1}(\mathbf{x}) = \sqrt{\frac{\mathbf{x}}{1 + b\,\max_k x_k}},
 $$
 
-其中平方是对 sRGB 传递函数（$$\gamma \approx 2.2$$）的廉价近似，分式部分是一个以通道最大值为亮度的逆 Reinhard 色调映射，$$b \in [0,1)$$ 控制高光扩展的强度。可以验证 $$E^{-1}(E(\mathbf{c})) = \mathbf{c}$$，且由于三个通道共用同一个缩放因子，色相保持不变。纯白被映射为 $$1/(1-b)$$；取 $$b = 0.6$$ 时为 $$2.5$$，即饱和像素被视为“至少比白还亮 2.5 倍”。
+其中平方是对 sRGB 传递函数（$$\gamma \approx 2.2$$）的廉价近似，分式部分是一个以通道最大值为亮度的逆 Reinhard 色调映射<sup>4</sup>，$$b \in [0,1)$$ 控制高光扩展的强度。可以验证 $$E^{-1}(E(\mathbf{c})) = \mathbf{c}$$，且由于三个通道共用同一个缩放因子，色相保持不变。纯白被映射为 $$1/(1-b)$$；取 $$b = 0.6$$ 时为 $$2.5$$，即饱和像素被视为“至少比白还亮 2.5 倍”。
 
 所有的平均都在 $$E$$ 空间中完成，存入 8 位纹理之前再用 $$E^{-1}$$ 压回。这样中间结果无需浮点缓冲，而 SurfaceFlinger 的中间面恰恰只有 8 位。
 
@@ -248,7 +248,7 @@ $$
 
 B 样条是 $$C^2$$ 连续的，网格不再可见；与 Catmull–Rom 等插值型三次核不同，它的四个权重**全部非负**，不会在明亮光斑的边缘产生过冲和振铃。
 
-权重非负还带来一个实现上的便利（Sigg & Hadwiger, *GPU Gems 2*, ch. 20）：相邻两项可以合并成一次硬件双线性读取。令 $$g_0 = \beta_{-1} + \beta_0$$、$$g_1 = \beta_1 + \beta_2$$，则
+权重非负还带来一个实现上的便利（Sigg & Hadwiger, *GPU Gems 2*, ch. 20）<sup>5</sup>：相邻两项可以合并成一次硬件双线性读取。令 $$g_0 = \beta_{-1} + \beta_0$$、$$g_1 = \beta_1 + \beta_2$$，则
 
 $$
 \beta_{-1}s_{i-1} + \beta_0 s_i = g_0 \cdot \operatorname{lerp}\!\Big(s_{i-1},\ s_i,\ \tfrac{\beta_0}{g_0}\Big),
@@ -296,7 +296,7 @@ $$
 4. **4×4 块合并。** 被圆盘完全覆盖的四个相邻子块权重相同，可以从一张 $$4\times4$$ 块平均图中一次读出。由于合并的只是权重为 1 的纹素，结果与逐子块读取**逐位相同**。相位的选择见前文。$$R = 40$$ 时取样次数由 97 降至 76，其中 11 次是整块。
 5. **精确布局。** 通用着色器需覆盖一整格半径 $$[r, r+1)$$，会多读一圈权重为零的样本；半径静止 300 ms 后，再编译一个为该半径单独生成的布局并替换上去，取样再减 16%（76 → 64）；配合半精度运算，取样一遍的耗时下降约 18%。
 
-另外测试过或评估过而未采用的：六边形光斑（Frostbite 式的三个斜向一维盒滤波，形状不对）、复数可分离圆核（Garcia 2017，中间结果含负值，需要浮点缓冲，而 SurfaceFlinger 的中间面只有 8 位）、把 $$R = 40$$ 放到 1/8 级（总耗时约 0.9–1.1 ms，比 Kawase 更快，但光斑明显发软）、改用 fp16 线性纹理（仅快约 6%，带宽翻倍）、半精度运算（约 3%，取样的瓶颈在读纹理而非算术）。
+另外测试过或评估过而未采用的：六边形光斑（Frostbite 式<sup>6</sup>的三个斜向一维盒滤波，形状不对）、复数可分离圆核（Garcia 2017<sup>7</sup>，中间结果含负值，需要浮点缓冲，而 SurfaceFlinger 的中间面只有 8 位）、把 $$R = 40$$ 放到 1/8 级（总耗时约 0.9–1.1 ms，比 Kawase 更快，但光斑明显发软）、改用 fp16 线性纹理（仅快约 6%，带宽翻倍）、半精度运算（约 3%，取样的瓶颈在读纹理而非算术）。
 
 <PerfChart client:visible n={6} />
 
@@ -453,3 +453,17 @@ uniform shader child;uniform float in_blurOffset;uniform float in_crossFade;unif
 在 120 Hz 下每帧的 GPU 预算是 8.33 ms。散焦模糊（SF 半径 102、色差 0.1）约占 1.4 ms，加上 SF 合成其余图层的 0.3–0.5 ms，仍为应用自身的渲染留下 6 ms 以上，而下拉通知栏时 SystemUI 的渲染一般在 1–3 ms。
 
 回头看，这个算法里没有任何新的数学：圆盘卷积、逆色调映射、金字塔、对称性都是教科书内容。真正决定结果的是几处工程判断——拒绝迭代以保住核的形状；拒绝稀疏采样以避免混叠；把每一次平均都放在正确的空间里；以及在固定的管线和 1093 字节的字符串里，找到恰好能放下这些想法的位置。
+
+---
+
+### 参考文献
+
+1.  Potmesil, M., & Chakravarty, I. (1981). A lens and aperture camera model for synthetic image generation. *Computer Graphics (Proc. SIGGRAPH '81)*, 15(3), 297–305.
+2.  Kawase, M. (2003). Frame buffer postprocessing effects in DOUBLE-S.T.E.A.L (Wreckless). *Game Developers Conference*.
+3.  Bjørge, M. (2015). Bandwidth-efficient rendering. *SIGGRAPH 2015 Course: Moving Mobile Graphics*.
+4.  Reinhard, E., Stark, M., Shirley, P., & Ferwerda, J. (2002). Photographic tone reproduction for digital images. *ACM Transactions on Graphics*, 21(3), 267–276.
+5.  Sigg, C., & Hadwiger, M. (2005). Fast third-order texture filtering. In M. Pharr (Ed.), *GPU Gems 2* (ch. 20, pp. 313–329). Addison-Wesley.
+6.  White, J., & Barré-Brisebois, C. (2011). More performance! Five rendering ideas from Battlefield 3 and Need for Speed: The Run. *SIGGRAPH 2011 Course: Advances in Real-Time Rendering in Games*.
+7.  Garcia, K. (2017). Circular separable convolution depth of field. *ACM SIGGRAPH 2017 Talks*.
+
+此研究和 Claude 协作完成。

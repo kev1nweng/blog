@@ -301,3 +301,40 @@
   word-break: normal;
   overflow-wrap: normal;
 }
+
+/*
+ * The mobile outline sheet slides up from the bottom edge over a dimmed page, which stops scrolling while it is open.
+ * Opening and closing both run 500ms easeOutExpo; the backdrop fades on the same curve.
+ */
+.outline-sheet {
+  --sheet-ease: cubic-bezier(0.19, 1, 0.22, 1);
+  transition:
+    translate 500ms var(--sheet-ease),
+    overlay 500ms var(--sheet-ease) allow-discrete,
+    display 500ms var(--sheet-ease) allow-discrete;
+  translate: 0 100%;
+}
+.outline-sheet[open] {
+  translate: 0 0;
+}
+.outline-sheet::backdrop {
+  background: oklch(0 0 0 / 0);
+  transition:
+    background-color 500ms cubic-bezier(0.19, 1, 0.22, 1),
+    overlay 500ms allow-discrete,
+    display 500ms allow-discrete;
+}
+.outline-sheet[open]::backdrop {
+  background: oklch(0 0 0 / 0.4);
+}
+@starting-style {
+  .outline-sheet[open] {
+    translate: 0 100%;
+  }
+  .outline-sheet[open]::backdrop {
+    background: oklch(0 0 0 / 0);
+  }
+}
+html:has(.outline-sheet[open]) {
+  overflow: hidden;
+}

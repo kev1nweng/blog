@@ -1,0 +1,39 @@
+---
+/** A post's outline: each H2 with its H3s indented under it. Used by the desktop sidebar and the mobile sheet. */
+export interface OutlineHeading {
+	slug: string;
+	text: string;
+}
+export interface OutlineSection {
+	heading?: OutlineHeading;
+	children: OutlineHeading[];
+}
+
+interface Props {
+	sections: OutlineSection[];
+}
+
+const { sections } = Astro.props;
+const link = 'text-muted-foreground transition-colors hover:text-foreground';
+---
+
+{
+	sections.map(({ heading, children }) => (
+		<>
+			{heading && (
+				<a href={`#${heading.slug}`} class={link}>
+					{heading.text}
+				</a>
+			)}
+			{children.length > 0 && (
+				<div class="ml-0.5 flex flex-col gap-2.5 border-l pl-4">
+					{children.map((h) => (
+						<a href={`#${h.slug}`} class={link}>
+							{h.text}
+						</a>
+					))}
+				</div>
+			)}
+		</>
+	))
+}

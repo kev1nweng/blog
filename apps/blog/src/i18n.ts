@@ -50,6 +50,8 @@ const strings = {
 		system: '跟随系统',
 		switchLanguage: 'Read in English',
 		onThisPage: '本页目录',
+		close: '关闭',
+		backToTop: '回到顶部',
 		newer: '较新',
 		older: '较早',
 		allPosts: '全部文章',
@@ -62,7 +64,8 @@ const strings = {
 		backHome: '回到首页',
 	},
 	en: {
-		siteTitle: 'Kevin Weng',
+		/** The site keeps its Chinese name in every locale. */
+		siteTitle: '小翁同学丶',
 		siteDescription: 'Curiosity-driven.',
 		/** Home page introduction. `{aldine}` and `{pine}` become links. */
 		intro: 'Student at the University of Toronto, independent full-stack developer. I founded {aldine} and am building {pine}, an agentic workspace. Beyond that, from training models to native apps, from reverse-engineering Bluetooth to making rhythm games, if it looks interesting, I build it. This is where I write about what I make and what I figure out.',
@@ -85,6 +88,8 @@ const strings = {
 		system: 'System',
 		switchLanguage: '中文阅读',
 		onThisPage: 'On this page',
+		close: 'Close',
+		backToTop: 'Back to top',
 		newer: 'Newer',
 		older: 'Older',
 		allPosts: 'All posts',

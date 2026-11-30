@@ -1,8 +1,10 @@
 ---
-import { ArrowLeftIcon, ArrowRightIcon } from 'lucide-react';
+import { ArrowLeftIcon, ArrowRightIcon, ArrowUpIcon, TableOfContentsIcon, XIcon } from 'lucide-react';
 import { getImage, Image } from 'astro:assets';
 import { render } from 'astro:content';
+import Outline from '@/components/Outline.astro';
 import { badgeVariants } from '@/components/ui/badge';
+import { buttonVariants } from '@/components/ui/button';
 import { Separator } from '@/components/ui/separator';
 import { formatDate, languageTag, t, type Locale } from '@/i18n';
 import Base from '@/layouts/Base.astro';
@@ -30,12 +32,12 @@ for (const h of toc) {
 	else if (sections.length) sections.at(-1)!.children.push(h);
 	else sections.push({ children: [h] });
 }
-const tocLink = 'text-muted-foreground transition-colors hover:text-foreground';
 const alternates: Partial<Record<Locale, string>> = { [locale]: postUrl(post) };
 for (const tr of translations) alternates[postLocale(tr)] = postUrl(tr);
 const translation = translations[0];
 const { title, description, pubDate, updatedDate, tags, cover } = post.data;
 const shareImage = cover ? (await getImage({ src: cover, width: 1200, format: 'jpg' })).src : undefined;
+const fab = [buttonVariants({ variant: 'outline', size: 'icon-lg' }), 'rounded-full bg-background/80 shadow-lg backdrop-blur-lg transition-[opacity,translate,background-color]'];
 const neighbours = [
 	{ post: newer, label: text.newer, side: 'start' },
 	{ post: older, label: text.older, side: 'end' },
@@ -115,29 +117,59 @@ const neighbours = [
 				<aside class="hidden pt-12 lg:block">
 					<nav class="sticky top-28 flex flex-col gap-3 text-sm" aria-label={text.onThisPage}>
 						<p class="font-medium">{text.onThisPage}</p>
-						{sections.map(({ heading, children }) => (
-							<>
-								{heading && (
-									<a href={`#${heading.slug}`} class={tocLink}>
-										{heading.text}
-									</a>
-								)}
-								{children.length > 0 && (
-									<div class="ml-0.5 flex flex-col gap-2.5 border-l pl-4">
-										{children.map((h) => (
-											<a href={`#${h.slug}`} class={tocLink}>
-												{h.text}
-											</a>
-										))}
-									</div>
-								)}
-							</>
-						))}
+						<Outline sections={sections} />
 					</nav>
 				</aside>
 			)
 		}
 	</article>
+
+	{
+		/*
+		 * Floating buttons in the bottom-right corner: back to top (once the reader has scrolled a screen down) and, on phones
+		 * and tablets, which have no sidebar, the outline, which opens as a bottom sheet. Following a link closes the sheet;
+		 * so does tapping the backdrop or pressing Escape.
+		 */
+	}
+	<div class="fixed right-4 bottom-[max(1rem,env(safe-area-inset-bottom))] z-30 flex flex-col items-center gap-3">
+		<button
+			type="button"
+			data-to-top
+			aria-label={text.backToTop}
+			class:list={[fab, 'pointer-events-none translate-y-2 opacity-0 data-shown:pointer-events-auto data-shown:translate-y-0 data-shown:opacity-100']}
+		>
+			<ArrowUpIcon />
+		</button>
+		{
+			hasToc && (
+				<button type="button" data-outline-open aria-label={text.onThisPage} aria-haspopup="dialog" class:list={[fab, 'lg:hidden']}>
+					<TableOfContentsIcon />
+				</button>
+			)
+		}
+	</div>
+
+	{
+		hasToc && (
+			<>
+				<dialog
+					data-outline
+					aria-label={text.onThisPage}
+					class="outline-sheet mx-auto mt-auto mb-0 max-h-[75dvh] w-full max-w-xl overflow-y-auto overscroll-contain rounded-t-3xl border bg-background p-0 text-foreground shadow-2xl lg:hidden"
+				>
+					<div class="sticky top-0 flex items-center justify-between border-b bg-background/90 px-6 py-3 backdrop-blur-lg">
+						<p class="text-sm font-medium">{text.onThisPage}</p>
+						<button type="button" data-outline-close aria-label={text.close} class={buttonVariants({ variant: 'ghost', size: 'icon-sm' })}>
+							<XIcon />
+						</button>
+					</div>
+					<nav class="flex flex-col gap-3 px-6 pt-4 pb-[max(1.5rem,env(safe-area-inset-bottom))] text-base" aria-label={text.onThisPage}>
+						<Outline sections={sections} />
+					</nav>
+				</dialog>
+			</>
+		)
+	}
 
 	{
 		(newer || older) && (
@@ -164,3 +196,29 @@ const neighbours = [
 		)
 	}
 </Base>
+
+<script>
+	const toTop = document.querySelector<HTMLElement>('[data-to-top]');
+	const updateToTop = () => {
+		if (!toTop) return;
+		const shown = window.scrollY > window.innerHeight;
+		toTop.toggleAttribute('data-shown', shown);
+		// While hidden it is out of the tab order and the accessibility tree.
+		toTop.tabIndex = shown ? 0 : -1;
+		toTop.ariaHidden = shown ? null : 'true';
+	};
+	updateToTop();
+	window.addEventListener('scroll', updateToTop, { passive: true });
+	toTop?.addEventListener('click', () => {
+		const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+		window.scrollTo({ top: 0, behavior: reduce ? 'auto' : 'smooth' });
+	});
+
+	const sheet = document.querySelector<HTMLDialogElement>('[data-outline]');
+	document.querySelector('[data-outline-open]')?.addEventListener('click', () => sheet?.showModal());
+	document.querySelector('[data-outline-close]')?.addEventListener('click', () => sheet?.close());
+	sheet?.addEventListener('click', (e) => {
+		// A click on the dialog itself landed on the backdrop; a click on a link jumps there and closes the sheet.
+		if (e.target === sheet || (e.target as Element).closest('a')) sheet.close();
+	});
+</script>

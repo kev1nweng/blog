@@ -26,7 +26,7 @@ const intro = text.intro.replace('{aldine}', link(LINKS.aldine, 'Aldine Labs')).
 
 <Base title={text.siteTitle} description={text.siteDescription} alternates={alternates}>
 	<section class="flex flex-col items-start gap-8 pt-20 pb-20 md:pt-32 md:pb-28">
-		<h1 class="text-6xl font-semibold tracking-tighter text-balance sm:text-8xl">{text.siteDescription}</h1>
+		<h1 class="font-serif text-6xl font-semibold tracking-tighter text-balance sm:text-8xl">{text.siteDescription}</h1>
 		<p class="text-lg leading-relaxed text-pretty text-muted-foreground" set:html={intro} />
 		<div class="flex flex-wrap gap-2">
 			<a href={LINKS.github} class={buttonVariants()}>GitHub <ArrowUpRightIcon data-icon="inline-end" /></a>

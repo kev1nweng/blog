@@ -1,0 +1,11 @@
+---
+import { buttonVariants } from '@/components/ui/button';
+import Base from '@/layouts/Base.astro';
+import { defaultLocale, localize, t } from '@/i18n';
+---
+
+<Base title={t(defaultLocale).notFound} description={t(defaultLocale).notFound} noindex>
+	<h1>404</h1>
+	<p>{t(defaultLocale).notFound}</p>
+	<a href={localize('/', defaultLocale)} class={buttonVariants()}>{t(defaultLocale).home}</a>
+</Base>

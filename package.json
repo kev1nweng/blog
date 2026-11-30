@@ -1,0 +1,17 @@
+{
+  "name": "blog",
+  "private": true,
+  "type": "module",
+  "packageManager": "bun@1.3.4",
+  "engines": {
+    "bun": ">=1.3.4",
+    "node": ">=22.12.0"
+  },
+  "workspaces": ["apps/*", "packages/*"],
+  "scripts": {
+    "dev": "bun run --filter @kw/blog dev",
+    "build": "bun run --workspaces build",
+    "check": "bun run --workspaces check",
+    "preview": "bun run --filter @kw/blog preview"
+  }
+}

@@ -1,0 +1,32 @@
+---
+import PostList from '../components/PostList.astro';
+import Base from '../layouts/Base.astro';
+import { localize, locales, t, type Locale } from '../i18n';
+import { getPosts, getTopics, topicUrl } from '../lib/posts';
+
+interface Props {
+	locale: Locale;
+}
+
+const { locale } = Astro.props;
+const text = t(locale);
+const posts = await getPosts(locale);
+const topics = getTopics(posts, locale);
+const alternates = Object.fromEntries(locales.map((l) => [l, localize('/', l)]));
+---
+
+<Base title={text.siteTitle} description={text.siteDescription} alternates={alternates}>
+	<h1>{text.siteTitle}</h1>
+	{
+		topics.length > 0 && (
+			<nav aria-label={text.topics}>
+				{topics.map((topic) => (
+					<a href={topicUrl(topic.name, locale)}>
+						{topic.label} ({topic.count})
+					</a>
+				))}
+			</nav>
+		)
+	}
+	<PostList posts={posts} locale={locale} />
+</Base>

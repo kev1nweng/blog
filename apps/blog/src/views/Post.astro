@@ -1,0 +1,36 @@
+---
+import { Image } from 'astro:assets';
+import { render } from 'astro:content';
+import Base from '../layouts/Base.astro';
+import { formatDate, t, topicName, type Locale } from '../i18n';
+import { postLocale, postUrl, readingTime, topicUrl, type Post } from '../lib/posts';
+
+interface Props {
+	post: Post;
+	translations: Post[];
+}
+
+const { post, translations } = Astro.props;
+const locale = postLocale(post);
+const text = t(locale);
+const { Content } = await render(post);
+const alternates: Partial<Record<Locale, string>> = { [locale]: postUrl(post) };
+for (const tr of translations) alternates[postLocale(tr)] = postUrl(tr);
+const { title, description, pubDate, updatedDate, category, heroImage } = post.data;
+---
+
+<Base title={title} description={description} alternates={alternates} type="article">
+	<article>
+		<header>
+			<a href={topicUrl(category, locale)}>{topicName(category, locale)}</a>
+			<h1>{title}</h1>
+			<p>
+				<time datetime={pubDate.toISOString()}>{formatDate(pubDate, locale)}</time>
+				{updatedDate && <span>{text.updated} <time datetime={updatedDate.toISOString()}>{formatDate(updatedDate, locale)}</time></span>}
+				<span>{text.minRead(readingTime(post))}</span>
+			</p>
+			{heroImage && <Image src={heroImage} alt="" />}
+		</header>
+		<Content />
+	</article>
+</Base>

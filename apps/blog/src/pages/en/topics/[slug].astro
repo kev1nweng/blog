@@ -1,0 +1,11 @@
+---
+import type { InferGetStaticPropsType } from 'astro';
+import { topicPaths } from '../../../lib/routes';
+import TopicView from '../../../views/Topic.astro';
+
+export const getStaticPaths = () => topicPaths('en');
+
+type Props = InferGetStaticPropsType<typeof getStaticPaths>;
+---
+
+<TopicView {...(Astro.props as Props)} />

@@ -49,11 +49,11 @@ const neighbours = [
 		<header class="relative isolate col-span-full flex flex-col gap-6 pb-12">
 			{
 				/*
-				 * The cover sits behind the header and up under the site bar, up to 25% past the content width on each side.
+				 * The cover sits behind the header and up under the site bar, up to 25% past the content width on each side but never past the viewport.
 				 * It fills the height at its own aspect ratio, centred, with its sides fading out; the overlay fades it into the page.
 				 */
 				cover && (
-					<div aria-hidden="true" class="pointer-events-none absolute -inset-x-[25%] -top-32 bottom-0 -z-10 flex justify-center md:-top-40">
+					<div aria-hidden="true" class="pointer-events-none absolute inset-x-[max(-25%,calc(50%-50vw))] -top-32 bottom-0 -z-10 flex justify-center md:-top-40">
 						<Image
 							src={cover}
 							alt=""

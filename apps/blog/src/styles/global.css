@@ -339,3 +339,21 @@
 html:has(.outline-sheet[open]) {
   overflow: hidden;
 }
+
+/*
+ * The CSS minifier folds shadcn's `animation-timeline: scroll(self y)` into the `animation` shorthand,
+ * where a timeline is not allowed, so browsers drop the whole declaration and scroll-fade never fades.
+ * Restate it as longhands (without the ones that would let it rebuild the shorthand).
+ */
+@supports (animation-timeline: scroll()) {
+	.scroll-fade:where(*) {
+		animation-name: scroll-fade-reveal-t, scroll-fade-reveal-b;
+		animation-duration: 1ms;
+		animation-timing-function: ease-in-out;
+		animation-fill-mode: both;
+		animation-timeline: scroll(self y), scroll(self y);
+		animation-range:
+			0 var(--scroll-fade-reveal, calc(var(--spacing) * 24)),
+			calc(100% - var(--scroll-fade-reveal, calc(var(--spacing) * 24))) 100%;
+	}
+}

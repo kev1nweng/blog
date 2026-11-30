@@ -22,7 +22,7 @@ const locale = localeFromUrl(Astro.url);
 	<head>
 		<BaseHead {...head} alternates={alternates} />
 	</head>
-	<body class="min-h-dvh">
+	<body class="min-h-dvh overflow-x-clip">
 		<Header locale={locale} alternates={alternates} />
 		<main class="page">
 			<slot />

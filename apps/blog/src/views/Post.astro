@@ -22,10 +22,19 @@ const { Content, headings } = await render(post);
 const toc = headings.filter((h) => h.depth === 2 || h.depth === 3);
 // With an outline the body shares the row with it; without one it takes the full content width.
 const hasToc = toc.length > 1;
+// Outline sections: each H2 with the H3s under it (H3s before any H2 form a section without a heading).
+type Heading = (typeof toc)[number];
+const sections: { heading?: Heading; children: Heading[] }[] = [];
+for (const h of toc) {
+	if (h.depth === 2) sections.push({ heading: h, children: [] });
+	else if (sections.length) sections.at(-1)!.children.push(h);
+	else sections.push({ children: [h] });
+}
+const tocLink = 'text-muted-foreground transition-colors hover:text-foreground';
 const alternates: Partial<Record<Locale, string>> = { [locale]: postUrl(post) };
 for (const tr of translations) alternates[postLocale(tr)] = postUrl(tr);
 const translation = translations[0];
-const { title, description, pubDate, updatedDate, tags, cover, coverAlt } = post.data;
+const { title, description, pubDate, updatedDate, tags, cover } = post.data;
 const shareImage = cover ? (await getImage({ src: cover, width: 1200, format: 'jpg' })).src : undefined;
 const neighbours = [
 	{ post: newer, label: text.newer, side: 'start' },
@@ -37,7 +46,27 @@ const neighbours = [
 	<article
 		class:list={['grid grid-cols-[minmax(0,1fr)] gap-x-16 pt-16 md:pt-24', hasToc && 'lg:grid-cols-[minmax(0,1fr)_14rem]']}
 	>
-		<header class="flex max-w-3xl flex-col gap-6 pb-12 col-span-full">
+		<header class="relative isolate col-span-full flex flex-col gap-6 pb-12">
+			{
+				/*
+				 * The cover sits behind the header and up under the site bar, up to 25% past the content width on each side.
+				 * It fills the height at its own aspect ratio, centred, with its sides fading out; the overlay fades it into the page.
+				 */
+				cover && (
+					<div aria-hidden="true" class="pointer-events-none absolute -inset-x-[25%] -top-32 bottom-0 -z-10 flex justify-center md:-top-40">
+						<Image
+							src={cover}
+							alt=""
+							widths={[640, 960, 1280, 1920]}
+							sizes="(min-width: 1152px) 1656px, 150vw"
+							loading="eager"
+							fetchpriority="high"
+							class="h-full w-auto max-w-full object-cover mask-x-from-75% mask-x-to-100%"
+						/>
+						<div class="absolute inset-0 bg-linear-to-b from-background/50 via-background/85 to-background" />
+					</div>
+				)
+			}
 			<div class="flex flex-wrap items-center gap-x-3 gap-y-2 text-sm text-muted-foreground">
 				<time datetime={pubDate.toISOString()}>{formatDate(pubDate, locale)}</time>
 				<span aria-hidden="true">·</span>
@@ -51,8 +80,8 @@ const neighbours = [
 					)
 				}
 			</div>
-			<h1 class="text-4xl font-semibold tracking-tighter text-balance sm:text-6xl">{title}</h1>
-			<p class="text-xl text-pretty text-muted-foreground">{description}</p>
+			<h1 class="max-w-5xl text-4xl font-semibold tracking-tighter text-balance sm:text-6xl">{title}</h1>
+			<p class="max-w-3xl text-xl text-pretty text-muted-foreground">{description}</p>
 			{
 				(tags.length > 0 || translation) && (
 					<div class="flex flex-wrap items-center gap-2">
@@ -75,21 +104,7 @@ const neighbours = [
 			}
 		</header>
 
-		{
-			cover ? (
-				<Image
-					src={cover}
-					alt={coverAlt}
-					widths={[640, 960, 1280, 1920]}
-					sizes="(min-width: 1152px) 1104px, 100vw"
-					loading="eager"
-					fetchpriority="high"
-					class="aspect-video w-full rounded-4xl object-cover ring-1 ring-foreground/5 col-span-full dark:ring-foreground/10"
-				/>
-			) : (
-				<Separator className="col-span-full" />
-			)
-		}
+		<Separator className="col-span-full" />
 
 		<div class:list={['prose min-w-0 pt-12 prose-lg prose-headings:font-semibold', hasToc ? 'max-w-3xl' : 'max-w-none']}>
 			<Content />
@@ -100,13 +115,23 @@ const neighbours = [
 				<aside class="hidden pt-12 lg:block">
 					<nav class="sticky top-28 flex flex-col gap-3 text-sm" aria-label={text.onThisPage}>
 						<p class="font-medium">{text.onThisPage}</p>
-						{toc.map((h) => (
-							<a
-								href={`#${h.slug}`}
-								class:list={['text-muted-foreground transition-colors hover:text-foreground', h.depth === 3 && 'pl-3']}
-							>
-								{h.text}
-							</a>
+						{sections.map(({ heading, children }) => (
+							<>
+								{heading && (
+									<a href={`#${heading.slug}`} class={tocLink}>
+										{heading.text}
+									</a>
+								)}
+								{children.length > 0 && (
+									<div class="ml-0.5 flex flex-col gap-2.5 border-l pl-4">
+										{children.map((h) => (
+											<a href={`#${h.slug}`} class={tocLink}>
+												{h.text}
+											</a>
+										))}
+									</div>
+								)}
+							</>
 						))}
 					</nav>
 				</aside>

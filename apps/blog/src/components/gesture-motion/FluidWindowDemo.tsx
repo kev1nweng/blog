@@ -33,15 +33,7 @@ function layer(dpr: number) {
 	return [c, g] as const;
 }
 
-function blurred(src: HTMLCanvasElement, dpr: number) {
-	const [c, g] = layer(dpr);
-	g.setTransform(1, 0, 0, 1, 0, 0);
-	g.filter = `blur(${14 * dpr}px)`;
-	g.drawImage(src, 0, 0);
-	return c;
-}
-
-/** The wallpaper, sharp and blurred: the photo once it has loaded, a gradient until then. */
+/** The wallpaper: the photo once it has loaded, a gradient until then. */
 function drawWallpaper(photo: HTMLImageElement | null, dpr: number) {
 	const [wall, wg] = layer(dpr);
 	if (photo) {
@@ -58,31 +50,57 @@ function drawWallpaper(photo: HTMLImageElement | null, dpr: number) {
 		wg.fillStyle = grad;
 		wg.fillRect(0, 0, W, H);
 	}
-	return { wall, wallBlur: photo ? lensBlurred(wall, dpr) : blurred(wall, dpr) };
+	return wall;
 }
 
 /**
- * The wallpaper behind an app, blurred the way the phone does it: the lens-defocus blur from the
- * previous post (its WebGL2 port, rack mode), run once on an offscreen canvas. Gaussian if it fails.
+ * The home screen behind an app, blurred the way the phone does it: the lens-defocus blur from the
+ * previous post (its WebGL2 port, rack mode), re-run whenever the radius or the home screen changes,
+ * so the blur grows by radius rather than by crossfading a blurred copy. At 1× (a blurred picture
+ * has no detail to lose), on its own canvas; a radius-driven Gaussian if WebGL2 fails there.
  */
-function lensBlurred(src: HTMLCanvasElement, dpr: number) {
-	const off = document.createElement('canvas');
-	try {
-		const lens = new LensBlurGL(off);
-		lens.setImage(src);
-		lens.render({ radius: 26 * dpr, ca: 0, boost: 0.6, left: 'rack', right: 'rack', split: Infinity });
-		const out = document.createElement('canvas');
-		out.width = src.width;
-		out.height = src.height;
-		out.getContext('2d')!.drawImage(off, 0, 0);
-		lens.dispose();
-		return out;
-	} catch {
-		return blurred(src, dpr);
+class HomeBlur {
+	private lens: LensBlurGL | null = null;
+	private out = document.createElement('canvas');
+	private comp = document.createElement('canvas');
+	private key = '';
+	constructor() {
+		this.comp.width = W;
+		this.comp.height = H;
+		try {
+			this.lens = new LensBlurGL(this.out);
+		} catch {
+			this.out.width = W;
+			this.out.height = H;
+		}
+	}
+	/** The blurred home screen, or null when nothing changed since the last call. */
+	render(wall: HTMLCanvasElement, icons: HTMLCanvasElement, homeVersion: number, scale: number, radius: number): HTMLCanvasElement | null {
+		const key = `${radius.toFixed(2)}|${scale.toFixed(4)}|${homeVersion}`;
+		if (key === this.key) return null;
+		this.key = key;
+		const g = this.comp.getContext('2d')!;
+		g.setTransform(1, 0, 0, 1, 0, 0);
+		g.drawImage(wall, 0, 0, W, H);
+		// The icons scale about the screen's centre, as the sharp layer does.
+		g.setTransform(scale, 0, 0, scale, (W * (1 - scale)) / 2, (H * (1 - scale)) / 2);
+		g.drawImage(icons, 0, 0, W, H);
+		if (this.lens) {
+			this.lens.setImage(this.comp);
+			this.lens.render({ radius, ca: 0, boost: 0.6, left: 'rack', right: 'rack', split: Infinity });
+		} else {
+			const o = this.out.getContext('2d')!;
+			o.filter = `blur(${radius / 2}px)`;
+			o.drawImage(this.comp, 0, 0);
+		}
+		return this.out;
+	}
+	dispose() {
+		this.lens?.dispose();
 	}
 }
 
-/** The home screen's icons (Android's circles), sharp and blurred, the flying apps' icons left out. */
+/** The home screen's icons (Android's circles), the flying apps' icons left out. */
 function drawIcons(apps: App[], hidden: Set<number>, dpr: number) {
 	const [icons, ig] = layer(dpr);
 	for (const a of apps) {
@@ -98,7 +116,7 @@ function drawIcons(apps: App[], hidden: Set<number>, dpr: number) {
 		ig.textBaseline = 'middle';
 		ig.fillText(a.glyph, s.cx, s.cy + 1);
 	}
-	return { icons, iconsBlur: blurred(icons, dpr) };
+	return icons;
 }
 
 /** An app's window content and its icon (a full-bleed square: the strip rounds the corners). */
@@ -291,10 +309,14 @@ export default function FluidWindowDemo({ n, lang = 'zh' }: { n?: number; lang?:
 		let awake = true;
 		let dragging = false;
 
+		const homeBlur = new HomeBlur();
+		let wall: HTMLCanvasElement;
+		let icons: HTMLCanvasElement;
+		let homeVersion = 0;
 		const uploadWallpaper = (photo: HTMLImageElement | null) => {
-			const h = drawWallpaper(photo, dpr);
-			gl.texture('wall', h.wall);
-			gl.texture('wallBlur', h.wallBlur);
+			wall = drawWallpaper(photo, dpr);
+			homeVersion++;
+			gl.texture('wall', wall);
 		};
 		uploadWallpaper(null);
 		const photo = new Image();
@@ -304,9 +326,9 @@ export default function FluidWindowDemo({ n, lang = 'zh' }: { n?: number; lang?:
 		};
 		photo.src = WALLPAPER;
 		const uploadHome = () => {
-			const h = drawIcons(scene.apps, scene.hidden(), dpr);
-			gl.texture('icons', h.icons);
-			gl.texture('iconsBlur', h.iconsBlur);
+			icons = drawIcons(scene.apps, scene.hidden(), dpr);
+			homeVersion++;
+			gl.texture('icons', icons);
 		};
 		const ensureApp = (a: App) => {
 			if (gl.has('app' + a.id)) return;
@@ -381,8 +403,17 @@ export default function FluidWindowDemo({ n, lang = 'zh' }: { n?: number; lang?:
 			gl.clear();
 			let cover = 0;
 			for (const f of scene.flights) cover = Math.max(cover, scene.cover(f, t));
-			gl.layer('wall', 'wallBlur', 1, Math.min(1, cover * 1.4), cover * 0.51);
-			gl.layer('icons', 'iconsBlur', scene.home.at(t)[0], Math.min(1, cover * 1.4), cover * 0.51);
+			// The blur's radius follows how much of the screen the apps cover, up to 26 px.
+			const radius = 26 * Math.min(1, cover * 1.4);
+			const homeScale = scene.home.at(t)[0];
+			if (radius < 0.5) {
+				gl.layer('wall', 'wall', 1, 0, cover * 0.51);
+				gl.layer('icons', 'icons', homeScale, 0, cover * 0.51);
+			} else {
+				const blurred = homeBlur.render(wall, icons, homeVersion, homeScale, radius);
+				if (blurred) gl.texture('home', blurred);
+				gl.layer('home', 'home', 1, 0, cover * 0.51);
+			}
 			og.setTransform(dpr, 0, 0, dpr, 0, 0);
 			og.clearRect(0, 0, W, H);
 			for (const f of scene.flights) {
@@ -443,6 +474,7 @@ export default function FluidWindowDemo({ n, lang = 'zh' }: { n?: number; lang?:
 			clearTimeout(loopTimer);
 			io.disconnect();
 			gl.dispose();
+			homeBlur.dispose();
 		};
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, []);

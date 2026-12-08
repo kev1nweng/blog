@@ -46,9 +46,9 @@ export default function SymptomTable({ lang = 'zh' }: { lang?: Lang }) {
 						const [title, id] = SECTIONS[r.at][en ? 'en' : 'zh'];
 						return (
 							<TableRow key={i}>
-								<TableCell className="align-top font-medium whitespace-normal">{what}</TableCell>
-								<TableCell className="align-top whitespace-normal text-muted-foreground">{why}</TableCell>
-								<TableCell className="align-top whitespace-normal">
+								<TableCell className="align-top font-medium whitespace-normal text-pretty">{what}</TableCell>
+								<TableCell className="align-top whitespace-normal text-pretty text-muted-foreground">{why}</TableCell>
+								<TableCell className="align-top whitespace-normal text-pretty">
 									<a className="underline decoration-border underline-offset-4 hover:decoration-foreground" href={`#${id}`}>
 										{title}
 									</a>

@@ -4,7 +4,7 @@ description: "In gesture navigation, a swipe is controlled continuously by the f
 pubDate: 2026-12-08
 cover: ../../../assets/posts/gesture-motion/cover.jpg
 coverAlt: Translucent squares tiled along the diagonal, shading from magenta on the left to blue-violet at the top right, fading toward the lower right into a pale grey ground.
-tags: [Graphics, Animation, Interaction, Android]
+tags: [Graphics, Shaders, Animation, Interaction, Android]
 ---
 
 import FluidWindowDemo from '@/components/gesture-motion/FluidWindowDemo';
@@ -321,15 +321,81 @@ $$
 
 As $$s \to S_\text{ref}$$, $$\delta$$ goes continuously to zero. The flight does not need to predict the motion of the home screen, and there is no jump in position at landing.
 
-### The deformation of the window
+## Deformation: the shape of a window flowing into its icon
 
-The deformation of the window itself can also be stated as a problem of concurrency. When iOS closes an app, the side of the window nearer the icon narrows first. We divide the window vertically into a number of rows; each row is a complete window rectangle driven by the same set of springs, except that the response is multiplied by a factor that varies with the row's position,
+When iOS closes an app, the window is not a rectangle shrinking uniformly: the side nearer the icon narrows first, as though the window were being poured into the icon. This section takes up two questions: how the shape changes over time, and who draws it.
+
+### What iOS does
+
+Since iOS 26 the shape has been described by a mesh. Its structure can be read from the symbols of SpringBoard (`SBSwitcherGenieEffectView`) and the constants beside them: every vertex of the mesh has its own springs, with the damping ratio of the window's layout spring and a response multiplied by a factor that varies with the vertex's position,
 
 $$
 f(\nu) = 1 + m g - 2 m g\, e(\nu),
 $$
 
-where $$\nu \in [0, 1]$$ is the normalised vertical position of the row, the sign of $$g$$ is set by the side of the window on which the icon lies, $$e$$ is a monotonic shape function ($$\sqrt{\nu}$$ or $$1 - \sqrt{1 - \nu}$$), and $$m$$ controls the difference between rows. For opening, $$m = 0.231$$ applies to all springs and the rows near the icon lag; for closing, $$m = 0.45$$ applies only to horizontal position and width, and the rows near the icon narrow first. These parameters were fitted to frame-by-frame recordings of iOS. Every row is a spring evaluated in closed form, so the deformation can be interrupted or reversed at any time, or run alongside another flight. The "Show the strips" option in Figure 1 displays the rows.
+that is, an interpolation by $$e(\nu)$$ between $$1 + m g$$ and $$1 - m g$$ at the two ends. Here $$\nu \in [0, 1]$$ is the normalised position of the vertex in the window, $$e$$ is a monotonic shape function, and $$m$$ controls the difference between the two ends (0.5 for icons). $$g$$ states in which direction along the window the icon lies, and how far. On a phone only the vertical direction is used, given by the vertical coordinates of the icon's centre and the window's top edge and by the window's height $$h$$:
+
+$$
+\begin{aligned}
+g &= \operatorname{clamp}(2\tau - 1,\, -1,\, 1), \\
+\tau &= \frac{y_\text{icon} - y_\text{top}}{h},
+\end{aligned}
+$$
+
+with negative values further multiplied by 0.75. For $$g \ge 0$$, $$e(\nu) = \sqrt{\nu}$$; otherwise $$e(\nu) = 1 - \sqrt{1 - \nu}$$. With the icon at the bottom of the window, $$g = 1$$: the top row's response is 1.5 times the window's and the bottom row's 0.5 times, so the rows near the icon arrive first and the far rows last.
+
+Beyond the formula, how the shape actually behaves has to be measured. In the iOS 27 simulator we opened and closed a full-screen app of a single colour from six icon positions and extracted the window's outline from every frame, which gives the top and bottom edges and the left and right edges of each row. Two observations are not explained directly by the formula above:
+
+- On opening, the edge on the icon's side first moves away from its target for a while and only then turns back. It is following the undeformed window: the window's centre is moving toward the middle of the screen and this edge moves with it, while its own expansion lags.
+- On closing, the rows on the icon's side narrow first in width, yet the top and bottom edges keep the window's own motion. After the release the window first carries on upward at the finger's velocity and lands on the icon last.
+
+### A model of independent rows
+
+The most direct implementation lets each row of the mesh follow the corresponding row of the window, one spring per row. Such a row can only lag behind the window, never lead it; it can fit the opening, but for the closing its best fit is no deformation at all, which contradicts the observation.
+
+We instead make every row a complete window. The window is divided vertically into 9 rows; each has its own centre, width and height, is driven by the same set of springs as the window, and flies from the same start to the same target, except that its response is multiplied by that row's $$f(\nu)$$. Row $$\nu$$ of the shape is taken from row $$\nu$$ of the $$\nu$$-th window. A row with a factor below 1 leads the window and one above 1 lags it, so both directions can be expressed.
+
+The parameters differ between the two directions, which is again decided by measurement:
+
+- **Opening**: $$m = 0.231$$, applied to all of the row's springs. The rows near the icon lag as a whole, so the edge on the icon's side first moves with the window's centre and then expands.
+- **Closing**: $$m = 0.45$$, applied only to the horizontal centre and the width. The rows near the icon narrow first, and the top and bottom edges are unaffected. The far rows have their factor limited to 1, so that they land together with the window; otherwise they trail for some time after the window has landed, and the icon is lopsided meanwhile.
+
+Under this model the root-mean-square error between the outline and the recordings is about 2% of the screen width. Every row is a spring evaluated in closed form, so the deformation can be interrupted or reversed at any time, or run alongside another flight, and all rows reach the target at the same moment as the window. The "Show the strips" option in Figure 1 displays the rows.
+
+### Drawn by the compositor
+
+All the home screen app can do to a window layer is an affine transform and a crop; a width that differs from row to row is not among them. Reading the window's picture back into the home screen app and drawing it on a mesh is one route, but it costs an extra copy and a frame of delay, and the window's content and its shape are no longer decided by the same commit.
+
+Android's compositor already has a per-layer shader: the stretch effect of a list scrolled past its end. Its parameters are set with `setStretchEffect` on a `SurfaceControl.Transaction` and take effect in the same transaction as the layer's matrix and crop, which is exactly the property the next section asks for. We replaced the source of this shader: when one of its parameters is negative it draws the deformation as described below, and otherwise it performs the original stretch, so overscroll is unaffected. What is replaced belongs to the system's compositor process, so this can be done only on a device whose system partition can be modified.
+
+The stretch effect carries only a dozen or so floats, not enough for 9 rows. The shader therefore receives two rows only, the widths $$w_t, w_b$$ and centre offsets $$c_t, c_b$$ of the top and bottom rows (all in units of the bounding rectangle's width), and the rows between them are given by a blend function. Let $$u$$ be the pixel's normalised vertical coordinate in the bounding rectangle and let the blend function $$\phi$$ be $$\sqrt{u}$$ or $$1 - \sqrt{1 - u}$$; then
+
+$$
+\begin{aligned}
+w(u) &= (1 - \phi)\, w_t + \phi\, w_b, \\
+c(u) &= (1 - \phi)\, c_t + \phi\, c_b.
+\end{aligned}
+$$
+
+The pixel's normalised horizontal coordinate within its row is
+
+$$
+x' = \frac{x_n - \tfrac12 - c(u)}{w(u)} + \tfrac12,
+$$
+
+where $$x_n$$ is its normalised horizontal coordinate in the bounding rectangle. Pixels with $$x' \in [0, 1]$$ are inside the window and take their colour from $$(x', u)$$ in the content; the edge of the shape is antialiased over one output pixel using the distance field of a rounded rectangle.
+
+In every frame the widths $$w_i$$ and centres of the 9 rows are fitted to these two rows by least squares. For the widths, we solve
+
+$$
+\min_{a,\,b} \sum_i \bigl(a\,(1 - \phi_i) + b\,\phi_i - w_i\bigr)^2
+$$
+
+for each of the two choices of $$\phi$$ and keep the one with the smaller residual. This is a $$2 \times 2$$ linear system with a closed-form solution. Compared with using the 9 rows directly, the two-row form shows no visible loss against the recordings.
+
+Two further details remain. The window's child layers (the layer holding a video, for example) inherit the same effect but have offsets and scales of their own, so the shader has to convert the rectangle into each layer's own coordinate system; otherwise a child layer is cut at the wrong place. The icon in flight uses the same shader and extends its last row downward, filling the part of the window's shape below the icon.
+
+The body of the shader is given in the [appendix](#appendix-source-of-the-deformation-shader).
 
 ## Presentation: atomic commits
 
@@ -387,6 +453,7 @@ The table below lists common causes by observable symptom, with the correspondin
 ## Limitations
 
 - The decision during the drag has not been converted entirely to hysteresis; one place still uses a dwell time.
+- The window's deformation is drawn by a replaced compositor shader, which requires modifying the system partition; on devices where that is not possible the window can only fly as a rectangle.
 - The iOS behaviour used as the reference comes from frame-by-frame recordings of the simulator, not from high-speed photography of a device, and some curves are approximations.
 - The measurements above can identify which frame and which writer is wrong, but they cannot assess how the motion looks. In this work that was still confirmed by a person, item by item.
 
@@ -395,6 +462,51 @@ The table below lists common causes by observable symptom, with the correspondin
 This article has followed one swipe gesture in time and discussed the properties a gesture animation system has to maintain in each phase. In summary: the main thread carries no work at the start of a gesture that can be deferred or done in advance; the online decision about the end target uses hysteresis; motion is described by springs evaluated in closed form, with velocity passed on at release and at every hand-over; each property has a single writer, whose target is arbitrated by a priority table; all properties share one clock with a bounded step; a record per flight replaces a global phase variable; changes that should appear together are committed in one transaction; and the compositor's output is the basis of verification.
 
 None of these practices is new. Most of the work in the implementation lies in making a system composed of several modules and several processes observe them on every path, including the interrupted paths and the failing ones.
+
+## Appendix: source of the deformation shader
+
+Below is the body of the deformation shader (SkSL). For readability the parameters have been turned into named uniforms, and four parts are omitted: the original overscroll stretch branch, the way the parameters are packed into the stretch effect's existing uniforms, the coordinate conversion for child layers, and the extended row of the icon layer. The remaining operations are those of the version in use. The complete shader is [sf_genie.sksl](https://github.com/kev1nweng/NothingKit/blob/main/ksu-rackdefocus/sksl/sf_genie.sksl); the per-row springs and the fit are in [WindowMotion.kt](https://github.com/kev1nweng/NothingKit/blob/main/app/src/main/kotlin/io/github/kev1nweng/nothingkit/xposed/motion/WindowMotion.kt).
+
+```glsl
+uniform shader content;  // the window's content
+uniform vec4 rect;       // bounding rectangle of the shape, L, T, R, B, in the layer's own pixels
+uniform vec2 topRow;     // top row: centre offset and width, in units of the rectangle's width
+uniform vec2 bottomRow;  // bottom row: likewise
+uniform float blend;     // > 0: φ = √u, otherwise φ = 1 − √(1 − u)
+uniform float radius;    // corner radius
+uniform float k;         // ratio of the content's height to the rectangle's
+uniform float scale;     // output pixels per layer pixel, for antialiasing only
+
+vec4 main(vec2 p) {
+  float L = rect.x, T = rect.y, W = rect.z - rect.x, H = rect.w - rect.y;
+
+  // The row, and that row's centre offset and width.
+  float u = clamp((p.y - T) / H, 0., 1.);
+  float f = blend > 0. ? sqrt(u) : 1. - sqrt(1. - u);
+  float c = mix(topRow.x, bottomRow.x, f);
+  float w = max(mix(topRow.y, bottomRow.y, f), .001);
+
+  // Normalised horizontal coordinate within the row: 0 and 1 are its left and right edges.
+  float xs = ((p.x - L) / W - .5 - c) / w + .5;
+
+  // Distance to the edge of the shape (pixels); at the corners, to the rounded corner.
+  // Where the shape is narrower than two radii, the radius shrinks to half the width
+  // of the narrower end, the same for every row.
+  float dx = min(xs, 1. - xs) * w * W;
+  float dy = min(p.y - T, T + H - p.y);
+  float d = min(dx, dy);
+  float r = min(radius, min(.5 * min(topRow.y, bottomRow.y) * W, .5 * H));
+  if (dx < r && dy < r) d = r - length(vec2(r - dx, r - dy));
+
+  // The edge fades over one output pixel.
+  float a = clamp(d * scale + .5, 0., 1.);
+  if (a <= 0.) return vec4(0.);
+
+  // (xs, u) in the shape corresponds to the same position in the content.
+  vec2 q = vec2(L + clamp(xs, 0., 1.) * W, T + u * k * H);
+  return content.eval(q) * a;
+}
+```
 
 ---
 

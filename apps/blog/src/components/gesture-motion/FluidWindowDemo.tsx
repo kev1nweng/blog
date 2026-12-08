@@ -1,13 +1,19 @@
 import { useEffect, useRef, useState } from 'react';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
+import { Card } from '@/components/ui/card';
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { Figure, type Lang } from '@/components/lens-blur/Figure';
 import { FluidScene, type App } from './fluid-scene';
 import { GenieGL } from './genie-gl';
+import { Squircle } from './Squircle';
 import { drag, type Key, ScriptPlayer, tap } from './script';
+
+
+/** Mountain Lake Dusk by Burst, CC0 (Wikimedia Commons), cropped to the screen. */
+const WALLPAPER = '/posts/gesture-motion/wallpaper.jpg';
 
 const W = 300;
 const H = 620;
@@ -16,62 +22,61 @@ function hsl(h: number, s: number, l: number) {
 	return `hsl(${h} ${s}% ${l}%)`;
 }
 
-/** The home screen: wallpaper and icon layers, sharp and blurred, the flying apps' icons left out. */
-function drawHome(apps: App[], hidden: Set<number>, dpr: number) {
-	const make = () => {
-		const c = document.createElement('canvas');
-		c.width = W * dpr;
-		c.height = H * dpr;
-		const g = c.getContext('2d')!;
-		g.scale(dpr, dpr);
-		return [c, g] as const;
-	};
-	const [wall, wg] = make();
-	const grad = wg.createLinearGradient(0, 0, W, H);
-	grad.addColorStop(0, '#5b6ee1');
-	grad.addColorStop(0.55, '#c86dd7');
-	grad.addColorStop(1, '#f6a77a');
-	wg.fillStyle = grad;
-	wg.fillRect(0, 0, W, H);
-	for (let i = 0; i < 7; i++) {
-		wg.fillStyle = `rgba(255,255,255,${0.06 + 0.03 * (i % 3)})`;
-		wg.beginPath();
-		wg.arc((i * 97) % W, (i * 173) % H, 40 + 18 * i, 0, Math.PI * 2);
-		wg.fill();
+/** A layer canvas the size of the screen, in screen units. */
+function layer(dpr: number) {
+	const c = document.createElement('canvas');
+	c.width = W * dpr;
+	c.height = H * dpr;
+	const g = c.getContext('2d')!;
+	g.scale(dpr, dpr);
+	return [c, g] as const;
+}
+
+function blurred(src: HTMLCanvasElement, dpr: number) {
+	const [c, g] = layer(dpr);
+	g.setTransform(1, 0, 0, 1, 0, 0);
+	g.filter = `blur(${14 * dpr}px)`;
+	g.drawImage(src, 0, 0);
+	return c;
+}
+
+/** The wallpaper, sharp and blurred: the photo once it has loaded, a gradient until then. */
+function drawWallpaper(photo: HTMLImageElement | null, dpr: number) {
+	const [wall, wg] = layer(dpr);
+	if (photo) {
+		// Cover the screen, centred.
+		const k = Math.max(W / photo.naturalWidth, H / photo.naturalHeight);
+		const w = photo.naturalWidth * k;
+		const h = photo.naturalHeight * k;
+		wg.drawImage(photo, (W - w) / 2, (H - h) / 2, w, h);
+	} else {
+		const grad = wg.createLinearGradient(0, 0, 0, H);
+		grad.addColorStop(0, '#7d8fa8');
+		grad.addColorStop(0.5, '#e7a27a');
+		grad.addColorStop(1, '#1d2a2c');
+		wg.fillStyle = grad;
+		wg.fillRect(0, 0, W, H);
 	}
-	const [icons, ig] = make();
+	return { wall, wallBlur: blurred(wall, dpr) };
+}
+
+/** The home screen's icons (Android's circles), sharp and blurred, the flying apps' icons left out. */
+function drawIcons(apps: App[], hidden: Set<number>, dpr: number) {
+	const [icons, ig] = layer(dpr);
 	for (const a of apps) {
 		const s = a.slot;
-		const x = s.cx - s.w / 2;
-		const y = s.cy - s.h / 2;
-		const r = s.w * 0.24;
-		if (!hidden.has(a.id)) {
-			ig.fillStyle = hsl(a.hue, 70, 52);
-			ig.beginPath();
-			ig.roundRect(x, y, s.w, s.h, r);
-			ig.fill();
-			ig.fillStyle = 'white';
-			ig.font = `600 ${s.w * 0.46}px system-ui, sans-serif`;
-			ig.textAlign = 'center';
-			ig.textBaseline = 'middle';
-			ig.fillText(a.glyph, s.cx, s.cy + 1);
-		}
+		if (hidden.has(a.id)) continue;
+		ig.fillStyle = hsl(a.hue, 70, 52);
+		ig.beginPath();
+		ig.arc(s.cx, s.cy, s.w / 2, 0, Math.PI * 2);
+		ig.fill();
+		ig.fillStyle = 'white';
+		ig.font = `600 ${s.w * 0.44}px system-ui, sans-serif`;
+		ig.textAlign = 'center';
+		ig.textBaseline = 'middle';
+		ig.fillText(a.glyph, s.cx, s.cy + 1);
 	}
-	// Dock plate.
-	ig.globalCompositeOperation = 'destination-over';
-	ig.fillStyle = 'rgba(255,255,255,0.22)';
-	const dock = apps[apps.length - 1].slot;
-	ig.beginPath();
-	ig.roundRect(10, dock.cy - dock.h * 0.85, W - 20, dock.h * 1.7, 28);
-	ig.fill();
-	const blur = (src: HTMLCanvasElement) => {
-		const [c, g] = make();
-		g.setTransform(1, 0, 0, 1, 0, 0);
-		g.filter = `blur(${14 * dpr}px)`;
-		g.drawImage(src, 0, 0);
-		return c;
-	};
-	return { wall, wallBlur: blur(wall), icons, iconsBlur: blur(icons) };
+	return { icons, iconsBlur: blurred(icons, dpr) };
 }
 
 /** An app's window content and its icon (a full-bleed square: the strip rounds the corners). */
@@ -206,10 +211,20 @@ export default function FluidWindowDemo({ n, lang = 'zh' }: { n?: number; lang?:
 		let awake = true;
 		let dragging = false;
 
-		const uploadHome = () => {
-			const h = drawHome(scene.apps, scene.hidden(), dpr);
+		const uploadWallpaper = (photo: HTMLImageElement | null) => {
+			const h = drawWallpaper(photo, dpr);
 			gl.texture('wall', h.wall);
 			gl.texture('wallBlur', h.wallBlur);
+		};
+		uploadWallpaper(null);
+		const photo = new Image();
+		photo.onload = () => {
+			uploadWallpaper(photo);
+			wake();
+		};
+		photo.src = WALLPAPER;
+		const uploadHome = () => {
+			const h = drawIcons(scene.apps, scene.hidden(), dpr);
 			gl.texture('icons', h.icons);
 			gl.texture('iconsBlur', h.iconsBlur);
 		};
@@ -283,7 +298,7 @@ export default function FluidWindowDemo({ n, lang = 'zh' }: { n?: number; lang?:
 			og.clearRect(0, 0, W, H);
 			for (const f of scene.flights) {
 				const rs = scene.rowsOf(f, t);
-				gl.window(rs, 'app' + f.app.id, 'icon' + f.app.id, scene.alpha(f, t), scene.radius(f, t));
+				gl.window(rs, 'app' + f.app.id, 'icon' + f.app.id, scene.alpha(f, t), scene.radius(f, t), scene.sizeProgress(f, t));
 				if (rowsRef.current) {
 					og.strokeStyle = 'rgba(255,200,0,0.9)';
 					og.lineWidth = 1;
@@ -347,25 +362,29 @@ export default function FluidWindowDemo({ n, lang = 'zh' }: { n?: number; lang?:
 		<Figure
 			n={n}
 			lang={lang}
+			bare
 			caption={
 				en
-					? 'A fluid window in WebGL2, driven by scripted touches (the white dot). Each of the window’s 24 rows is its own set of critically damped springs; every touch, in every scenario, only gives them new targets.'
-					: 'WebGL2 实现的流体窗口，白点是脚本模拟的手指。窗口的 24 行各自是一组临界阻尼弹簧；每个情境里的每一次触摸，都只是给它们换目标。'
+					? 'A fluid window in WebGL2, driven by scripted touches (the white dot). Each of the window’s 24 rows is its own set of critically damped springs; every touch, in every scenario, only gives them new targets. Wallpaper: Mountain Lake Dusk by Burst, CC0, from Wikimedia Commons.'
+					: 'WebGL2 实现的流体窗口，白点是脚本模拟的手指。窗口的 24 行各自是一组临界阻尼弹簧；每个情境里的每一次触摸，都只是给它们换目标。壁纸：Burst《Mountain Lake Dusk》，CC0，来自 Wikimedia Commons。'
 			}
 		>
-			<div className="flex flex-col items-center gap-4 sm:flex-row sm:items-start sm:justify-center sm:gap-8">
+			<div className="flex flex-col items-center gap-6 sm:flex-row sm:items-start sm:justify-center sm:gap-8">
 				{error ? (
 					<Alert variant="destructive" className="max-w-sm">
 						<AlertTitle>{en ? 'WebGL2 is not available' : '浏览器不支持 WebGL2'}</AlertTitle>
 						<AlertDescription>{error}</AlertDescription>
 					</Alert>
 				) : (
-					<div className="relative shrink-0 overflow-hidden rounded-[2.4rem] bg-black ring-4 ring-foreground/10" style={{ width: W, aspectRatio: `${W} / ${H}`, maxWidth: '100%' }}>
-						<canvas ref={canvasRef} className="absolute inset-0 h-full w-full" />
-						<canvas ref={overlayRef} className="pointer-events-none absolute inset-0 h-full w-full" />
-					</div>
+					// The bezel is a squircle a few px larger than the screen's squircle.
+					<Squircle radius={44} scaleWith={W + 8} className="shrink-0 bg-foreground/12 p-1" style={{ width: W + 8, maxWidth: '100%' }}>
+						<Squircle radius={40} scaleWith={W} className="relative bg-black" style={{ aspectRatio: `${W} / ${H}` }}>
+							<canvas ref={canvasRef} className="absolute inset-0 h-full w-full" />
+							<canvas ref={overlayRef} className="pointer-events-none absolute inset-0 h-full w-full" />
+						</Squircle>
+					</Squircle>
 				)}
-				<div className="flex w-full max-w-64 flex-col gap-4 text-sm">
+				<Card size="sm" className="w-full max-w-72 px-(--card-spacing)">
 					<ToggleGroup
 						value={[scenario]}
 						onValueChange={(v) => {
@@ -405,7 +424,7 @@ export default function FluidWindowDemo({ n, lang = 'zh' }: { n?: number; lang?:
 							</Badge>
 						)}
 					</div>
-				</div>
+				</Card>
 			</div>
 		</Figure>
 	);

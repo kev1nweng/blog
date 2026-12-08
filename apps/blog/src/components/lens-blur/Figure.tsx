@@ -7,10 +7,15 @@ import { cn } from '@/lib/utils';
 export type Lang = 'zh' | 'en';
 
 /** A numbered figure outside the prose styles, with a caption under it. */
-export function Figure({ n, caption, children, className, lang = 'zh' }: { n?: number | string; caption?: ReactNode; children: ReactNode; className?: string; lang?: Lang }) {
+export function Figure({ n, caption, children, className, lang = 'zh', bare = false }: { n?: number | string; caption?: ReactNode; children: ReactNode; className?: string; lang?: Lang; bare?: boolean }) {
 	return (
 		<figure className={cn('not-prose my-10 flex flex-col gap-3', className)}>
-			<div className="overflow-hidden rounded-(--fig-r) bg-card p-(--fig-p) ring-1 [--fig-p:1rem] [--fig-r:1.5rem] sm:[--fig-p:1.5rem] sm:[--fig-r:2rem] ring-foreground/8 dark:ring-foreground/12">{children}</div>
+			{bare ? (
+				// A figure that brings its own surfaces (no card behind it).
+				children
+			) : (
+				<div className="overflow-hidden rounded-(--fig-r) bg-card p-(--fig-p) ring-1 [--fig-p:1rem] [--fig-r:1.5rem] sm:[--fig-p:1.5rem] sm:[--fig-r:2rem] ring-foreground/8 dark:ring-foreground/12">{children}</div>
+			)}
 			{caption && (
 				<figcaption className="px-1 text-sm leading-relaxed text-pretty text-muted-foreground">
 					{n !== undefined && <span className="font-medium text-foreground">{lang === 'en' ? `Figure ${n}. ` : `图 ${n}　`}</span>}

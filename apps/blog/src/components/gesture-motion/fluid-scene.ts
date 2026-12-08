@@ -101,17 +101,18 @@ export class FluidScene {
 	) {
 		this.screen = { cx: W / 2, cy: H / 2, w: W, h: H };
 		this.home = new Spring(1, K.homeResponse, K.homeDamping);
-		const pad = W * 0.1;
+		// Android's grid: four columns spanning nearly the whole width, icons about 1/6 of it.
+		const pad = W * 0.06;
 		const cell = (W - 2 * pad) / COLS;
-		this.iconSize = cell * 0.62;
+		this.iconSize = cell * 0.76;
 		const hues = [210, 140, 25, 280, 350, 190, 45, 100, 320, 0, 230, 160, 60, 300, 15, 260, 120, 200, 30, 340];
 		const glyphs = '文图乐信邮历相钟天地书视音笔票车';
 		let k = 0;
 		for (let r = 0; r < GRID_ROWS; r++)
 			for (let c = 0; c < COLS; c++)
-				this.apps.push({ id: k, hue: hues[k], glyph: glyphs[k], slot: { cx: pad + cell * (c + 0.5), cy: H * 0.12 + cell * 1.15 * r, w: this.iconSize, h: this.iconSize } }), k++;
+				this.apps.push({ id: k, hue: hues[k], glyph: glyphs[k], slot: { cx: pad + cell * (c + 0.5), cy: H * 0.12 + cell * 1.25 * r, w: this.iconSize, h: this.iconSize } }), k++;
 		for (let c = 0; c < COLS; c++)
-			this.apps.push({ id: k, hue: hues[k], glyph: '话讯网设'[c], slot: { cx: pad + cell * (c + 0.5), cy: H - cell * 0.75, w: this.iconSize, h: this.iconSize } }), k++;
+			this.apps.push({ id: k, hue: hues[k], glyph: '话讯网设'[c], slot: { cx: pad + cell * (c + 0.5), cy: H - cell * 0.85, w: this.iconSize, h: this.iconSize } }), k++;
 	}
 
 	/** An icon's slot as drawn now: the icon layer is scaled about the screen centre. */
@@ -280,10 +281,15 @@ export class FluidScene {
 		return x * x * (3 - 2 * x);
 	}
 
-	radius(f: Flight, t: number) {
+	/** How far a flight's size is from its icon (0) to the screen (1). */
+	sizeProgress(f: Flight, t: number) {
 		const m = f.mean(t);
-		const p = clamp((m.w - this.iconSize) / (this.W - this.iconSize), 0, 1);
-		return lerp(this.iconSize * 0.24, 36, p);
+		return clamp((m.w - this.iconSize) / (this.W - this.iconSize), 0, 1);
+	}
+
+	/** Corner radius: the icon's circle at icon size, the screen's corner (40, FluidWindowDemo) at full size. */
+	radius(f: Flight, t: number) {
+		return lerp(this.iconSize / 2, 40, this.sizeProgress(f, t));
 	}
 
 	/** The strip of rows of a flight, top to bottom, sampled at time t. */

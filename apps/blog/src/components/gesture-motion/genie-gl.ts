@@ -48,13 +48,18 @@ uniform sampler2D uApp;
 uniform sampler2D uIcon;
 uniform float uAlpha;
 uniform float uRadius;
+uniform float uShape;
 out vec4 o;
 void main() {
   // Pixels per unit of uv: the strip is close to affine locally, so this is the row's size in px.
   vec2 px = 1.0 / max(fwidth(vUv), vec2(1e-5));
   vec2 d = min(vUv, 1.0 - vUv) * px;
-  float r = min(uRadius, 0.5 * min(px.x, px.y));
-  float corner = length(max(vec2(r) - d, 0.0)) - r;
+  // Corners morph from the icon's circle (uShape 0: n = 2, no stretch) to the screen's squircle
+  // (uShape 1: the phone's superellipse, n = 5 stretched 1.5x).
+  float n = mix(2.0, 5.0, uShape);
+  float r = min(uRadius * mix(1.0, 1.5, uShape), 0.5 * min(px.x, px.y));
+  vec2 q = max(vec2(r) - d, 0.0) / max(r, 1e-3);
+  float corner = (pow(pow(q.x, n) + pow(q.y, n), 1.0 / n) - 1.0) * r;
   float mask = clamp(0.5 - corner, 0.0, 1.0) * clamp(min(d.x, d.y) + 0.5, 0.0, 1.0);
   vec4 app = texture(uApp, vUv);
   vec4 icon = texture(uIcon, vec2(vUv.x, min(vUv.y * vAspect, 1.0)));
@@ -191,7 +196,7 @@ export class GenieGL {
 	}
 
 	/** One window as a strip through its rows (top to bottom). */
-	window(rows: MeshRow[], app: string, icon: string, alpha: number, radius: number) {
+	window(rows: MeshRow[], app: string, icon: string, alpha: number, radius: number, shape = 1) {
 		const gl = this.gl;
 		const data = new Float32Array(rows.length * 2 * 5);
 		rows.forEach((r, i) => {
@@ -210,6 +215,7 @@ export class GenieGL {
 		gl.uniform2f(gl.getUniformLocation(this.mesh, 'uRes'), this.width, this.height);
 		gl.uniform1f(gl.getUniformLocation(this.mesh, 'uAlpha'), alpha);
 		gl.uniform1f(gl.getUniformLocation(this.mesh, 'uRadius'), radius * (this.canvas.width / this.width));
+		gl.uniform1f(gl.getUniformLocation(this.mesh, 'uShape'), shape);
 		gl.drawArrays(gl.TRIANGLE_STRIP, 0, rows.length * 2);
 	}
 

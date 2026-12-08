@@ -55,7 +55,7 @@ function drawWallpaper(photo: HTMLImageElement | null, dpr: number) {
 
 /**
  * The home screen behind an app, blurred the way the phone does it: the lens-defocus blur from the
- * previous post (its WebGL2 port, rack mode), re-run whenever the radius or the home screen changes,
+ * previous post (its WebGL2 port, rack mode, with the phone’s axial CA κ = 0.1), re-run whenever the radius or the home screen changes,
  * so the blur grows by radius rather than by crossfading a blurred copy. At 1× (a blurred picture
  * has no detail to lose), on its own canvas; a radius-driven Gaussian if WebGL2 fails there.
  */
@@ -87,7 +87,7 @@ class HomeBlur {
 		g.drawImage(icons, 0, 0, W, H);
 		if (this.lens) {
 			this.lens.setImage(this.comp);
-			this.lens.render({ radius, ca: 0, boost: 0.6, left: 'rack', right: 'rack', split: Infinity });
+			this.lens.render({ radius, ca: 0.1, boost: 0.6, left: 'rack', right: 'rack', split: Infinity });
 		} else {
 			const o = this.out.getContext('2d')!;
 			o.filter = `blur(${radius / 2}px)`;

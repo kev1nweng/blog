@@ -2,6 +2,7 @@ import katex from 'katex';
 import type { ReactNode } from 'react';
 import { Slider } from '@/components/ui/slider';
 import { cn } from '@/lib/utils';
+import { noWidow } from '@/lib/no-widow';
 
 /** Language of a figure's labels and caption; the post passes `lang="en"` in its English version. */
 export type Lang = 'zh' | 'en';
@@ -19,7 +20,7 @@ export function Figure({ n, caption, children, className, lang = 'zh', bare = fa
 			{caption && (
 				<figcaption className="px-1 text-sm leading-relaxed text-pretty text-muted-foreground">
 					{n !== undefined && <span className="font-medium text-foreground">{lang === 'en' ? `Figure ${n}. ` : `图 ${n}　`}</span>}
-					{caption}
+					{noWidow(caption)}
 				</figcaption>
 			)}
 		</figure>

@@ -261,6 +261,11 @@
   font-weight: 900;
 }
 
+/* The end of a paragraph stays on one line (src/lib/widow.mjs). */
+.nowrap-tail {
+  white-space: nowrap;
+}
+
 /* Body text is justified; hyphenation keeps English lines from opening wide gaps. `pretty` keeps a
    paragraph from ending on a line of one or two characters (or one short word). */
 .prose :where(p, li):not(:where(.not-prose *)) {

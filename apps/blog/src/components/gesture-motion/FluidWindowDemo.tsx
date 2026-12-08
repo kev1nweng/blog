@@ -10,6 +10,7 @@ import { FluidScene, type App } from './fluid-scene';
 import { GenieGL } from './genie-gl';
 import { LensBlurGL } from '@/components/lens-blur/gl';
 import { Squircle } from './Squircle';
+import { noWidow } from '@/lib/no-widow';
 import { drag, type Key, ScriptPlayer, tap } from './script';
 
 
@@ -179,30 +180,28 @@ const flick = (t: number, x = 150): Key[] =>
 function chaos(): Key[] {
 	const keys: Key[] = [];
 	let t = 0.1;
-	// 1. Launches interrupted ever earlier.
-	for (const [i, wait] of [
-		[5, 0.22],
-		[10, 0.14],
-		[2, 0.08],
-	] as const) {
+	// Fixed and regular, except the last part's order. 1. Launches down the diagonal, each one
+	// interrupted 60 ms earlier than the last, on a steady beat.
+	for (const [k, i] of [0, 5, 10, 15].entries()) {
+		const wait = 0.24 - 0.06 * k;
 		keys.push(...tapIcon(t, i), ...flick(t + wait));
-		t += wait + 0.3;
+		t += 0.55;
 	}
-	t += 0.3;
-	// 2. Two apps in turn.
+	t += 0.2;
+	// 2. Two apps in turn, on a steady beat.
 	for (let k = 0; k < 6; k++) {
-		keys.push(...tapIcon(t, k % 2 ? 15 : 0), ...flick(t + 0.12, k % 2 ? 190 : 110));
+		keys.push(...tapIcon(t, k % 2 ? 15 : 0), ...flick(t + 0.12));
 		t += 0.3;
 	}
 	t += 0.4;
-	// 3. Every app, shuffled.
+	// 3. Every app once, in a new random order each time.
 	const order = [...Array(20).keys()];
 	for (let i = order.length - 1; i > 0; i--) {
 		const j = Math.floor(Math.random() * (i + 1));
 		[order[i], order[j]] = [order[j], order[i]];
 	}
 	for (const i of order) {
-		keys.push(...tapIcon(t, i), ...flick(t + 0.09, 90 + Math.random() * 120));
+		keys.push(...tapIcon(t, i), ...flick(t + 0.09));
 		t += 0.23;
 	}
 	return keys;
@@ -213,7 +212,7 @@ const SCENARIOS: { key: string; zh: string; en: string; noteZh: string; noteEn: 
 		key: 'open-home',
 		zh: '打开，再慢慢上滑回家',
 		en: 'Open, then a slow swipe home',
-		noteZh: '窗口始终跟着手指；松手时的速度交给弹簧，落在图标上。',
+		noteZh: '窗口始终跟着手指；松手时把速度交给弹簧，落回它的图标上。',
 		noteEn: 'The window follows the finger; at the release its speed goes to the springs and it lands on its icon.',
 		keys: [...tapIcon(0.1, 5), ...drag([[1.1, 150, 610], [1.45, 150, 520], [1.8, 152, 400], [2.0, 154, 330]])],
 	},
@@ -221,7 +220,7 @@ const SCENARIOS: { key: string; zh: string; en: string; noteZh: string; noteEn: 
 		key: 'flick',
 		zh: '快速上甩',
 		en: 'A quick flick',
-		noteZh: '同一个终点，速度不同：甩得越快，飞得越快，形变越强。',
+		noteZh: '同一个终点，速度不同：甩得越快，窗口飞得越快，形变也越强。',
 		noteEn: 'Same destination, different speed: the faster the flick, the faster the flight and the stronger the genie.',
 		keys: [...tapIcon(0.1, 3), ...drag([[1.1, 150, 610], [1.22, 160, 470]])],
 	},
@@ -229,7 +228,7 @@ const SCENARIOS: { key: string; zh: string; en: string; noteZh: string; noteEn: 
 		key: 'cancel',
 		zh: '拖到一半又放回去',
 		en: 'Halfway up, then back down',
-		noteZh: '判决随手势变化，不在按下时就定死；往回放，窗口就回到全屏。',
+		noteZh: '判断随手势变化，不在按下时就定死；往回放，窗口就回到全屏。',
 		noteEn: 'The verdict follows the hand instead of being fixed at touch-down; bring it back and the window returns.',
 		keys: [...tapIcon(0.1, 10), ...drag([[1.1, 150, 610], [1.5, 150, 450], [1.8, 150, 470], [2.1, 150, 600]])],
 	},
@@ -245,7 +244,7 @@ const SCENARIOS: { key: string; zh: string; en: string; noteZh: string; noteEn: 
 		key: 'interrupt-launch',
 		zh: '刚点开就上滑（打断启动）',
 		en: 'Swipe up right after the tap',
-		noteZh: '启动动画还没结束，手势就从它当前的形状和速度接手。',
+		noteZh: '打开的动画还没结束，手势就从它此刻的形状和速度接手过来。',
 		noteEn: 'The launch has not finished; the gesture takes over from its current shape and speed.',
 		keys: [...tapIcon(0.1, 15), ...drag([[0.3, 150, 612], [0.45, 152, 520], [0.55, 155, 440]])],
 	},
@@ -253,7 +252,7 @@ const SCENARIOS: { key: string; zh: string; en: string; noteZh: string; noteEn: 
 		key: 'parallel',
 		zh: '一个在落地，另一个在打开',
 		en: 'One landing while another opens',
-		noteZh: '两个窗口各自飞行、互不等待；主屏幕的缩放是第三个独立通道。',
+		noteZh: '两个窗口各自飞行、互不等待；桌面的缩放是第三个独立通道。',
 		noteEn: 'Two windows fly independently, neither waits; the home screen’s scale is a third independent channel.',
 		keys: [...tapIcon(0.1, 0), ...drag([[1.1, 150, 610], [1.22, 150, 470]]), ...tapIcon(1.36, 7)],
 	},
@@ -261,7 +260,7 @@ const SCENARIOS: { key: string; zh: string; en: string; noteZh: string; noteEn: 
 		key: 'chaos',
 		zh: 'Chaos：超高速连续操作',
 		en: 'Chaos: input faster than the motion',
-		noteZh: '先是一次比一次早地打断启动；再是两个应用交替开启、还没落地就被甩回；最后所有应用按随机顺序接连打开、甩走，许多窗口同时在空中。每个窗口都只是在换目标，画面不跳、不停。',
+		noteZh: '先是一次比一次早地打断打开；再是两个应用交替开启、还没落地就被甩回；最后所有应用按随机顺序接连打开、甩走，许多窗口同时在空中。每个窗口都只是在换目标，画面不跳、不停。',
 		noteEn: 'First, launches cut short ever earlier; then two apps opened in turn, each flicked home before it lands; finally every app, in a random order, opened and flicked away, many windows in the air at once. Every window only gets new targets; nothing jumps or stops.',
 		keys: chaos,
 	},
@@ -526,7 +525,7 @@ export default function FluidWindowDemo({ n, lang = 'zh' }: { n?: number; lang?:
 							</ToggleGroupItem>
 						))}
 					</ToggleGroup>
-					<p className="text-muted-foreground text-pretty leading-relaxed">{en ? current.noteEn : current.noteZh}</p>
+					<p className="text-muted-foreground text-pretty leading-relaxed">{noWidow(en ? current.noteEn : current.noteZh)}</p>
 					<div className="flex items-center justify-between gap-3">
 						<Label htmlFor="fw-slow">{en ? 'Slow motion ×4' : '慢放 ×4'}</Label>
 						<Switch id="fw-slow" checked={slow} onCheckedChange={setSlow} />

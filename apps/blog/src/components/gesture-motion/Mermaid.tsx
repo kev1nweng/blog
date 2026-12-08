@@ -78,6 +78,8 @@ export default function Mermaid({ chart, n, caption, lang = 'zh' }: { chart: str
 			mermaid.initialize({
 				startOnLoad: false,
 				theme: 'base',
+				// The classic look: plain borders (the default 'neo' look strokes boxes with a gradient).
+				look: 'classic',
 				fontFamily: 'Inter Variable, Noto Serif SC Variable, sans-serif',
 				themeVariables: { ...THEMES[dark ? 'dark' : 'light'], fontSize: '14px' },
 				sequence: { mirrorActors: false, messageAlign: 'center', boxMargin: 8, noteMargin: 8 },
@@ -85,8 +87,10 @@ export default function Mermaid({ chart, n, caption, lang = 'zh' }: { chart: str
 			});
 			const svgId = `${id}-${dark ? 'd' : 'l'}`;
 			const { svg } = await mermaid.render(svgId, chart.trim());
-			// Mermaid gives boxes and labels drop shadows, through both its stylesheet and filter attributes.
-			if (!cancelled) setSvg(svg.replace('</style>', `#${svgId} *{filter:none!important}</style>`));
+			// Mermaid gives boxes and labels drop shadows and gradient borders; both go, whatever the look.
+			const theme = THEMES[dark ? 'dark' : 'light'];
+			const plain = svg.replaceAll(`url(#${svgId}-gradient)`, theme.primaryBorderColor).replace('</style>', `#${svgId} *{filter:none!important}</style>`);
+			if (!cancelled) setSvg(plain);
 		})().catch((e) => !cancelled && setSvg(`<pre class="text-destructive text-xs">${String(e)}</pre>`));
 		return () => {
 			cancelled = true;

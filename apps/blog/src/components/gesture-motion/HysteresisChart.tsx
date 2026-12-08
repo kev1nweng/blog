@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
@@ -50,7 +50,7 @@ export default function HysteresisChart({ n, lang = 'zh' }: { n?: number; lang?:
 		return { raw, acted, flips, firstPause: firstPause < 0 ? null : Math.round(pts[firstPause].t * 1000) };
 	}, [pts, hold, band]);
 
-	const [ref] = useCanvas((g, w, h, _now, c) => {
+	const [ref, redraw] = useCanvas((g, w, h, _now, c) => {
 		const top = { x: 0, y: 6, w, h: h - 70 };
 		const X = (t: number) => (t / 1.6) * w;
 		const Y = (v: number) => top.y + top.h * (1 - v / 1.8);
@@ -92,6 +92,8 @@ export default function HysteresisChart({ n, lang = 'zh' }: { n?: number; lang?:
 		lane(h - 62, result.raw, en ? 'each frame’s answer: has the hand stopped?' : '每一帧的判断：手停住了吗', c.b);
 		lane(h - 30, result.acted, en ? 'what the home screen follows' : '桌面实际按哪个判断来变', c.a);
 	}, () => false);
+	// Same canvas, redrawn when a control changes (a new canvas element would never be drawn).
+	useEffect(redraw, [result, band, redraw]);
 
 	return (
 		<Figure
@@ -111,7 +113,7 @@ export default function HysteresisChart({ n, lang = 'zh' }: { n?: number; lang?:
 						<Switch id="hy-band" checked={band} onCheckedChange={setBand} />
 					</div>
 				</div>
-				<canvas ref={ref} className="h-64 w-full" key={`${hold}-${band}`} />
+				<canvas ref={ref} className="h-64 w-full" />
 				<div className="flex flex-wrap gap-2">
 					<Badge variant={result.flips > 1 ? 'destructive' : 'secondary'} className="tabular-nums">
 						{en ? 'Home screen switched' : '桌面来回切换'}: {result.flips}{en ? ' times' : ' 次'}

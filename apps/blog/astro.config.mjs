@@ -6,6 +6,7 @@ import tailwindcss from '@tailwindcss/vite';
 import { defineConfig } from 'astro/config';
 import rehypeKatex from 'rehype-katex';
 import remarkMath from 'remark-math';
+import { rehypeNoWidow } from './src/lib/widow.mjs';
 import { readdirSync, readFileSync } from 'node:fs';
 
 /**
@@ -76,7 +77,7 @@ export default defineConfig({
 	],
 	markdown: {
 		remarkPlugins: [[remarkMath, { singleDollarTextMath: false }]],
-		rehypePlugins: [rehypeKatex],
+		rehypePlugins: [rehypeKatex, rehypeNoWidow],
 		shikiConfig: {
 			themes: { light: 'github-light', dark: 'github-dark' },
 			defaultColor: false,

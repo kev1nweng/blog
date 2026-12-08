@@ -156,7 +156,7 @@ export default function ReleaseDemo({ n, lang = 'zh' }: { n?: number; lang?: Lan
 		g.font = '13px Inter Variable, system-ui, sans-serif';
 		g.textBaseline = 'alphabetic';
 		const unit = size / 18;
-		const drawHandAt = (px: number, py: number) => drawHand(g, px - 0.2 * unit, py - 2 * unit * (1 - s.press), unit * (1.25 - 0.25 * s.press), 1 - s.press);
+		const drawHandAt = (px: number, py: number) => drawHand(g, px - 0.2 * unit, py - 3 * unit * (1 - s.press), unit * (1.4 - 0.6 * s.press), 1 - s.press);
 		const hands: [number, number][] = [];
 		s.lanes.forEach((l, k) => {
 			const top = 4 + k * laneH;

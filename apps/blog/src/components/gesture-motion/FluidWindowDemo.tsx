@@ -118,14 +118,54 @@ function drawApp(a: App, dpr: number) {
 }
 
 /** Icon centres on the demo's grid (columns 60 / 120 / 180 / 240, rows 74 / 143 / 212 / 281). */
-const SCENARIOS: { key: string; zh: string; en: string; noteZh: string; noteEn: string; keys: Key[] }[] = [
+/** The home screen's layout, so scripts tap icons by index (row × 4 + column; 16–19 is the dock). */
+const LAYOUT = new FluidScene(W, H);
+const icon = (i: number): [number, number] => [LAYOUT.apps[i].slot.cx, LAYOUT.apps[i].slot.cy];
+const tapIcon = (t: number, i: number) => tap(t, ...icon(i));
+
+/**
+ * A random burst of fast input, new on every play: taps on icons and on whatever is in the air,
+ * flicks and short drags from the bottom edge, each started 50–250ms after the last one ended.
+ */
+function chaos(): Key[] {
+	const r = (a: number, b: number) => a + Math.random() * (b - a);
+	const keys: Key[] = [];
+	let t = 0.1;
+	while (t < 6) {
+		const p = Math.random();
+		if (p < 0.38) {
+			keys.push(...tapIcon(t, Math.floor(r(0, 20))));
+			t += 0.07;
+		} else if (p < 0.72) {
+			// A flick home: 80–180ms, 120–300px up, drifting sideways.
+			const x = r(70, 230);
+			const d = r(0.08, 0.18);
+			keys.push(...drag([[t, x, H - r(6, 14)], [t + d / 2, x + r(-20, 20), H - r(60, 150)], [t + d, x + r(-50, 50), H - r(120, 300)]]));
+			t += d;
+		} else if (p < 0.86) {
+			// A short, slow drag that stops low: the window comes back.
+			const x = r(90, 210);
+			const d = r(0.2, 0.4);
+			keys.push(...drag([[t, x, H - 10], [t + d * 0.6, x + r(-30, 30), H - r(100, 200)], [t + d, x + r(-30, 30), H - r(30, 80)]]));
+			t += d;
+		} else {
+			// A tap anywhere: it may catch a window in flight.
+			keys.push(...tap(t, r(30, W - 30), r(60, H - 80)));
+			t += 0.07;
+		}
+		t += r(0.05, 0.25);
+	}
+	return keys;
+}
+
+const SCENARIOS: { key: string; zh: string; en: string; noteZh: string; noteEn: string; keys: Key[] | (() => Key[]) }[] = [
 	{
 		key: 'open-home',
 		zh: '打开，再慢慢上滑回家',
 		en: 'Open, then a slow swipe home',
 		noteZh: '窗口始终跟着手指；松手时的速度交给弹簧，落在图标上。',
 		noteEn: 'The window follows the finger; at the release its speed goes to the springs and it lands on its icon.',
-		keys: [...tap(0.1, 120, 143), ...drag([[1.1, 150, 610], [1.45, 150, 520], [1.8, 152, 400], [2.0, 154, 330]])],
+		keys: [...tapIcon(0.1, 5), ...drag([[1.1, 150, 610], [1.45, 150, 520], [1.8, 152, 400], [2.0, 154, 330]])],
 	},
 	{
 		key: 'flick',
@@ -133,7 +173,7 @@ const SCENARIOS: { key: string; zh: string; en: string; noteZh: string; noteEn: 
 		en: 'A quick flick',
 		noteZh: '同一个终点，速度不同：甩得越快，飞得越快，形变越强。',
 		noteEn: 'Same destination, different speed: the faster the flick, the faster the flight and the stronger the genie.',
-		keys: [...tap(0.1, 240, 74), ...drag([[1.1, 150, 610], [1.22, 160, 470]])],
+		keys: [...tapIcon(0.1, 3), ...drag([[1.1, 150, 610], [1.22, 160, 470]])],
 	},
 	{
 		key: 'cancel',
@@ -141,7 +181,7 @@ const SCENARIOS: { key: string; zh: string; en: string; noteZh: string; noteEn: 
 		en: 'Halfway up, then back down',
 		noteZh: '判决随手势变化，不在按下时就定死；往回放，窗口就回到全屏。',
 		noteEn: 'The verdict follows the hand instead of being fixed at touch-down; bring it back and the window returns.',
-		keys: [...tap(0.1, 180, 212), ...drag([[1.1, 150, 610], [1.5, 150, 450], [1.8, 150, 470], [2.1, 150, 600]])],
+		keys: [...tapIcon(0.1, 10), ...drag([[1.1, 150, 610], [1.5, 150, 450], [1.8, 150, 470], [2.1, 150, 600]])],
 	},
 	{
 		key: 'reverse',
@@ -149,7 +189,7 @@ const SCENARIOS: { key: string; zh: string; en: string; noteZh: string; noteEn: 
 		en: 'Tap it on the way home: it turns around',
 		noteZh: '掉头不是新动画，而是给同一组弹簧换目标：位置和速度都连续。',
 		noteEn: 'Turning around is not a new animation, only a new target for the same springs: position and velocity stay continuous.',
-		keys: [...tap(0.1, 60, 212), ...drag([[1.1, 150, 610], [1.22, 150, 470]]), ...tap(1.42, 60, 212)],
+		keys: [...tapIcon(0.1, 8), ...drag([[1.1, 150, 610], [1.22, 150, 470]]), ...tapIcon(1.42, 8)],
 	},
 	{
 		key: 'interrupt-launch',
@@ -157,7 +197,7 @@ const SCENARIOS: { key: string; zh: string; en: string; noteZh: string; noteEn: 
 		en: 'Swipe up right after the tap',
 		noteZh: '启动动画还没结束，手势就从它当前的形状和速度接手。',
 		noteEn: 'The launch has not finished; the gesture takes over from its current shape and speed.',
-		keys: [...tap(0.1, 240, 281), ...drag([[0.3, 150, 612], [0.45, 152, 520], [0.55, 155, 440]])],
+		keys: [...tapIcon(0.1, 15), ...drag([[0.3, 150, 612], [0.45, 152, 520], [0.55, 155, 440]])],
 	},
 	{
 		key: 'parallel',
@@ -165,7 +205,15 @@ const SCENARIOS: { key: string; zh: string; en: string; noteZh: string; noteEn: 
 		en: 'One landing while another opens',
 		noteZh: '两个窗口各自飞行、互不等待；主屏幕的缩放是第三个独立通道。',
 		noteEn: 'Two windows fly independently, neither waits; the home screen’s scale is a third independent channel.',
-		keys: [...tap(0.1, 60, 74), ...drag([[1.1, 150, 610], [1.22, 150, 470]]), ...tap(1.36, 240, 143)],
+		keys: [...tapIcon(0.1, 0), ...drag([[1.1, 150, 610], [1.22, 150, 470]]), ...tapIcon(1.36, 7)],
+	},
+	{
+		key: 'chaos',
+		zh: 'Chaos：随机的超高速连续操作',
+		en: 'Chaos: a random burst of fast input',
+		noteZh: '每次播放都重新随机生成：点图标、点空中的窗口、上甩、拖一下又放回，间隔只有 50–250ms。不管怎么叠，每个窗口都只是在换目标，画面不跳、不停。',
+		noteEn: 'A new random sequence on every play: taps on icons and on windows in flight, flicks, short drags put back, 50–250ms apart. However they pile up, every window only gets new targets; nothing jumps or stops.',
+		keys: chaos,
 	},
 ];
 
@@ -257,7 +305,8 @@ export default function FluidWindowDemo({ n, lang = 'zh' }: { n?: number; lang?:
 		play.current = (key: string) => {
 			clearTimeout(loopTimer);
 			setup();
-			player = new ScriptPlayer(SCENARIOS.find((x) => x.key === key)!.keys);
+			const keys = SCENARIOS.find((x) => x.key === key)!.keys;
+			player = new ScriptPlayer(typeof keys === 'function' ? keys() : keys);
 			scriptT0 = clock;
 			trail = [];
 			wake();

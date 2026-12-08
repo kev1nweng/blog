@@ -8,6 +8,7 @@ import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { Figure, type Lang } from '@/components/lens-blur/Figure';
 import { FluidScene, type App } from './fluid-scene';
 import { GenieGL } from './genie-gl';
+import { LensBlurGL } from '@/components/lens-blur/gl';
 import { Squircle } from './Squircle';
 import { drag, type Key, ScriptPlayer, tap } from './script';
 
@@ -57,7 +58,28 @@ function drawWallpaper(photo: HTMLImageElement | null, dpr: number) {
 		wg.fillStyle = grad;
 		wg.fillRect(0, 0, W, H);
 	}
-	return { wall, wallBlur: blurred(wall, dpr) };
+	return { wall, wallBlur: photo ? lensBlurred(wall, dpr) : blurred(wall, dpr) };
+}
+
+/**
+ * The wallpaper behind an app, blurred the way the phone does it: the lens-defocus blur from the
+ * previous post (its WebGL2 port, rack mode), run once on an offscreen canvas. Gaussian if it fails.
+ */
+function lensBlurred(src: HTMLCanvasElement, dpr: number) {
+	const off = document.createElement('canvas');
+	try {
+		const lens = new LensBlurGL(off);
+		lens.setImage(src);
+		lens.render({ radius: 26 * dpr, ca: 0, boost: 0.6, left: 'rack', right: 'rack', split: Infinity });
+		const out = document.createElement('canvas');
+		out.width = src.width;
+		out.height = src.height;
+		out.getContext('2d')!.drawImage(off, 0, 0);
+		lens.dispose();
+		return out;
+	} catch {
+		return blurred(src, dpr);
+	}
 }
 
 /** The home screen's icons (Android's circles), sharp and blurred, the flying apps' icons left out. */
@@ -432,8 +454,8 @@ export default function FluidWindowDemo({ n, lang = 'zh' }: { n?: number; lang?:
 			bare
 			caption={
 				en
-					? 'A fluid window in WebGL2, driven by scripted touches (the white dot). Each of the window’s 24 rows is its own set of critically damped springs; every touch, in every scenario, only gives them new targets. Wallpaper: Mountain Lake Dusk by Burst, CC0, from Wikimedia Commons.'
-					: 'WebGL2 实现的流体窗口，白点是脚本模拟的手指。窗口的 24 行各自是一组临界阻尼弹簧；每个情境里的每一次触摸，都只是给它们换目标。壁纸：Burst《Mountain Lake Dusk》，CC0，来自 Wikimedia Commons。'
+					? 'A simplified recreation in WebGL2; the white dot is a scripted finger. The window is cut into 24 horizontal strips, each moved by its own springs; in every scenario, each touch only gives those springs new targets. Wallpaper: Mountain Lake Dusk by Burst, CC0, from Wikimedia Commons.'
+					: '用 WebGL2 做的简化复刻，白点是脚本模拟的手指。窗口被横着切成 24 条，每一条由自己的弹簧带动；每个情境里的每一次触摸，都只是给这些弹簧换一个目标。壁纸：Burst《Mountain Lake Dusk》，CC0，来自 Wikimedia Commons。'
 			}
 		>
 			<div className="flex flex-col items-center gap-6 sm:flex-row sm:items-start sm:justify-center sm:gap-8">
@@ -478,7 +500,7 @@ export default function FluidWindowDemo({ n, lang = 'zh' }: { n?: number; lang?:
 						<Switch id="fw-slow" checked={slow} onCheckedChange={setSlow} />
 					</div>
 					<div className="flex items-center justify-between gap-3">
-						<Label htmlFor="fw-rows">{en ? 'Show the rows' : '显示每一行'}</Label>
+						<Label htmlFor="fw-rows">{en ? 'Show the strips' : '显示每一条'}</Label>
 						<Switch id="fw-rows" checked={rows} onCheckedChange={setRows} />
 					</div>
 					<div className="flex flex-wrap gap-2">

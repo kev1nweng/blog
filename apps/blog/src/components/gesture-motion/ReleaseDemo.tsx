@@ -1,220 +1,222 @@
 import { useEffect, useRef, useState } from 'react';
-import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
+import { Label } from '@/components/ui/label';
+import { Switch } from '@/components/ui/switch';
 import { Figure, type Lang } from '@/components/lens-blur/Figure';
-import { plot, useCanvas } from './canvas';
+import { useCanvas } from './canvas';
 import { fitVelocity, releaseOmega, Spring } from './motion';
 
 type Mode = 'locked' | 'tween' | 'spring';
+const MODES: Mode[] = ['locked', 'tween', 'spring'];
+const LABELS: Record<Mode, [string, string]> = {
+	locked: ['① 固定时长的动画，播放时不理会触摸', '① Fixed-length animation that ignores touches while it plays'],
+	tween: ['② 固定时长的动画，可以被抓住', '② Fixed-length animation that can be caught'],
+	spring: ['③ 弹簧，从手的速度接着走', '③ A spring that carries on at the hand’s speed'],
+};
 
 const easeInOutCubic = (x: number) => (x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2);
+const LEFT = 0.15;
+const RIGHT = 0.85;
 
 /**
- * Scripted hand: (time s, x fraction, finger down), sampled every 8 ms. It accelerates right and lets
- * go at 0.26 s, catches the block at 0.42 s and throws it back, accelerating, letting go at 0.64 s.
+ * The hand, in seconds of the scene and fractions of the track (finger down or not). It pushes the
+ * block right and lets go, then catches it in flight and throws it back.
  */
-const SCRIPT: [number, number, boolean][] = (() => {
-	const out: [number, number, boolean][] = [];
-	for (let t = 0; t < 0.26; t += 0.008) out.push([t, 0.2 + 0.3 * (t / 0.26) ** 2, true]);
-	out.push([0.26, 0.5, false]);
-	for (let t = 0.42; t < 0.64; t += 0.008) out.push([t, 0.66 - 0.06 * ((t - 0.42) / 0.22) - 0.2 * ((t - 0.42) / 0.22) ** 2, true]);
-	out.push([0.64, 0.4, false]);
+const FINGER: { t: number; x: number; down: boolean }[] = (() => {
+	const out: { t: number; x: number; down: boolean }[] = [];
+	for (let t = 0; t <= 0.3001; t += 0.01) out.push({ t, x: 0.15 + 0.3 * (t / 0.3) ** 2, down: t < 0.3 });
+	for (let t = 0.55; t <= 0.8501; t += 0.01) out.push({ t, x: 0.7 - 0.28 * ((t - 0.55) / 0.3) ** 2, down: t < 0.85 });
 	return out;
 })();
+const SCRIPT_END = 0.85;
 
-export default function ReleaseDemo({ n, lang = 'zh' }: { n?: number; lang?: Lang }) {
-	const en = lang === 'en';
-	const [mode, setMode] = useState<Mode>('spring');
-	const st = useRef({
-		x: 0.2,
-		anim: null as null | { kind: 'tween'; from: number; to: number; t0: number } | { kind: 'spring'; s: Spring },
-		finger: null as null | { dx: number; x: number },
-		samples: [] as { t: number; x: number }[],
-		hist: [] as { t: number; x: number; v: number; down: boolean }[],
-		script: null as null | { t0: number; i: number },
-		mode: 'spring' as Mode,
-		width: 1,
-		ignored: 0,
-		moved: -Infinity,
-	});
-	st.current.mode = mode;
-	const now = () => performance.now() / 1000;
+type Event = { text: [string, string]; t: number };
 
-	const position = (t: number) => {
-		const s = st.current;
-		if (s.finger) return s.finger.x;
-		const a = s.anim;
-		if (!a) return s.x;
+/** One lane: a block on a track, moved by the hand or by its animation. */
+class Lane {
+	x = LEFT;
+	anim: null | { kind: 'tween'; from: number; to: number; t0: number } | { kind: 'spring'; s: Spring } = null;
+	held: null | { dx: number } = null;
+	samples: { t: number; x: number }[] = [];
+	trail: { t: number; x: number }[] = [];
+	event: Event | null = null;
+	constructor(public mode: Mode) {}
+
+	at(t: number, fingerX: number) {
+		if (this.held) return Math.min(0.95, Math.max(0.05, fingerX + this.held.dx));
+		const a = this.anim;
+		if (!a) return this.x;
 		if (a.kind === 'tween') {
 			const p = Math.min(1, (t - a.t0) / 0.35);
 			if (p >= 1) {
-				s.anim = null;
-				s.x = a.to;
-				return a.to;
+				this.anim = null;
+				this.x = a.to;
 			}
 			return a.from + (a.to - a.from) * easeInOutCubic(p);
 		}
 		const [x] = a.s.at(t);
-		if (a.s.settled(t, 0.0005)) {
-			s.anim = null;
-			s.x = a.s.target;
+		if (a.s.settled(t, 0.0003)) {
+			this.anim = null;
+			this.x = a.s.target;
 		}
 		return x;
-	};
-
-	const press = (t: number, fx: number) => {
-		const s = st.current;
-		if (s.anim && s.mode === 'locked') {
-			s.ignored = t;
-			return false;
+	}
+	press(t: number, fingerX: number, first: boolean) {
+		if (this.anim && this.mode === 'locked') {
+			this.event = { text: ['触摸被忽略', 'touch ignored'], t };
+			return;
 		}
-		const x = position(t);
-		s.anim = null;
-		s.finger = { dx: x - fx, x };
-		s.samples = [{ t, x }];
-		return true;
-	};
-	const drag = (t: number, fx: number) => {
-		const s = st.current;
-		if (!s.finger) return;
-		s.finger.x = Math.min(0.95, Math.max(0.05, fx + s.finger.dx));
-		s.samples.push({ t, x: s.finger.x });
-	};
-	const release = (t: number) => {
-		const s = st.current;
-		if (!s.finger) return;
-		const x = s.finger.x;
-		const v = fitVelocity(s.samples);
-		s.finger = null;
-		const to = x + v * 0.15 > 0.5 ? 0.8 : 0.2;
-		if (s.mode === 'spring') {
+		const x = this.at(t, fingerX);
+		this.anim = null;
+		this.held = { dx: x - fingerX };
+		this.samples = [{ t, x }];
+		if (!first) this.event = { text: ['抓住', 'caught'], t };
+	}
+	move(t: number, fingerX: number) {
+		if (this.held) this.samples.push({ t, x: this.at(t, fingerX) });
+	}
+	release(t: number, fingerX: number) {
+		if (!this.held) return;
+		const x = this.at(t, fingerX);
+		const v = fitVelocity(this.samples);
+		this.held = null;
+		this.x = x;
+		const to = v > 0 ? RIGHT : LEFT;
+		if (this.mode === 'spring') {
 			const left = to - x;
 			const u = Math.abs(left) > 1e-4 ? Math.max(0, v / left) : 0;
-			const sp = new Spring(x, 1, 1);
-			sp.response = (2 * Math.PI) / releaseOmega(u);
+			const sp = new Spring(x, (2 * Math.PI) / releaseOmega(u), 1);
 			sp.set(t, x);
 			sp.retarget(t, to, v);
-			s.anim = { kind: 'spring', s: sp };
-		} else s.anim = { kind: 'tween', from: x, to, t0: t };
-	};
+			this.anim = { kind: 'spring', s: sp };
+		} else this.anim = { kind: 'tween', from: x, to, t0: t };
+		this.event = { text: ['松手', 'let go'], t };
+	}
+	get busy() {
+		return !!this.anim || !!this.held;
+	}
+}
 
-	const busy = () => {
-		const s = st.current;
-		const t = now();
-		return !!s.anim || !!s.finger || !!s.script || t - s.moved < 1.6 || t - s.ignored < 0.5;
+export default function ReleaseDemo({ n, lang = 'zh' }: { n?: number; lang?: Lang }) {
+	const en = lang === 'en';
+	const [slow, setSlow] = useState(true);
+	const slowRef = useRef(slow);
+	slowRef.current = slow;
+	const visible = useRef(false);
+	const sim = useRef({ lanes: MODES.map((m) => new Lane(m)), t: 0, last: 0, i: 0, down: false, idle: 0 });
+
+	const reset = () => {
+		sim.current = { lanes: MODES.map((m) => new Lane(m)), t: 0, last: 0, i: 0, down: false, idle: 0 };
 	};
 
 	const [ref, kick] = useCanvas((g, w, h, ms, c) => {
-		const s = st.current;
-		const t = ms / 1000;
-		s.width = w;
-		if (s.script) {
-			const e = t - s.script.t0;
-			while (s.script && s.script.i < SCRIPT.length && SCRIPT[s.script.i][0] <= e) {
-				const [, x, down] = SCRIPT[s.script.i];
-				const prev = s.script.i > 0 ? SCRIPT[s.script.i - 1] : null;
-				if (down && (!prev || !prev[2])) press(t, x);
-				else if (down) drag(t, x);
-				else drag(t, x), release(t);
-				s.script.i++;
-			}
-			// Interpolate the finger between script points.
-			if (s.script && s.script.i < SCRIPT.length && s.finger) {
-				const a = SCRIPT[s.script.i - 1];
-				const b = SCRIPT[s.script.i];
-				if (a && a[2]) drag(t, a[1] + ((b[1] - a[1]) * (e - a[0])) / (b[0] - a[0]));
-			}
-			if (s.script && s.script.i >= SCRIPT.length) s.script = null;
-		}
-		const x = position(t);
-		const prev = s.hist[s.hist.length - 1];
-		const v = prev && t > prev.t ? (x - prev.x) / (t - prev.t) : 0;
-		s.hist.push({ t, x, v, down: !!s.finger });
-		// The trace stays drawn until the last movement has scrolled off it.
-		if (Math.abs(v) > 1e-4) s.moved = t;
-		s.hist = s.hist.filter((p) => p.t > t - 1.6);
+		const s = sim.current;
+		const wall = ms / 1000;
+		const dt = s.last ? Math.min(1 / 30, wall - s.last) : 0;
+		s.last = wall;
+		s.t += dt * (slowRef.current ? 0.35 : 1);
+		const t = s.t;
 
-		// Track and card.
-		const ty = 46;
-		g.strokeStyle = c.border;
-		g.lineWidth = 2;
-		g.beginPath();
-		g.moveTo(w * 0.1, ty);
-		g.lineTo(w * 0.9, ty);
-		g.stroke();
-		for (const a of [0.2, 0.8]) {
-			g.fillStyle = c.border;
-			g.beginPath();
-			g.arc(w * a, ty, 4, 0, Math.PI * 2);
-			g.fill();
+		// The finger now, and its script events.
+		let fingerX = FINGER[0].x;
+		while (s.i < FINGER.length && FINGER[s.i].t <= t) {
+			const k = FINGER[s.i];
+			fingerX = k.x;
+			for (const l of s.lanes) {
+				if (k.down && !s.down) l.press(k.t, k.x, s.i === 0);
+				else if (k.down) l.move(k.t, k.x);
+				else if (s.down) l.move(k.t, k.x), l.release(k.t, k.x);
+			}
+			s.down = k.down;
+			s.i++;
 		}
-		g.fillStyle = s.finger ? c.a : c.b;
-		g.beginPath();
-		g.roundRect(w * x - 26, ty - 26, 52, 52, 14);
-		g.fill();
-		if (s.finger) {
-			g.fillStyle = 'rgba(127,127,127,0.4)';
-			g.beginPath();
-			g.arc(w * s.finger.x, ty + 8, 15, 0, Math.PI * 2);
-			g.fill();
-		}
-		if (t - s.ignored < 0.5) {
-			g.fillStyle = c.muted;
-			g.font = '12px Inter Variable, system-ui, sans-serif';
-			g.textAlign = 'center';
-			g.fillText(en ? 'touch ignored: still animating' : '动画未结束，触摸被丢弃', w / 2, ty + 46);
+		const a = FINGER[s.i - 1];
+		const b = FINGER[s.i];
+		if (a && b && a.down) {
+			fingerX = a.x + ((b.x - a.x) * (t - a.t)) / (b.t - a.t);
+			for (const l of s.lanes) l.move(t, fingerX);
+		} else if (a) fingerX = a.x;
+
+		// Layout: three lanes, each a caption line and a track.
+		const laneH = (h - 8) / 3;
+		const x0 = 16;
+		const x1 = w - 16;
+		const X = (f: number) => x0 + (x1 - x0) * f;
+		const size = Math.min(40, laneH * 0.5);
+		g.font = '13px Inter Variable, system-ui, sans-serif';
+		g.textBaseline = 'alphabetic';
+		s.lanes.forEach((l, k) => {
+			const top = 4 + k * laneH;
+			const ty = top + laneH * 0.62;
+			const x = l.at(t, fingerX);
+			l.trail.push({ t, x });
+			l.trail = l.trail.filter((p) => p.t > t - 0.3);
+			g.fillStyle = c.fg;
 			g.textAlign = 'start';
+			g.fillText(LABELS[l.mode][en ? 1 : 0], x0, top + 16);
+			// Track with its two ends.
+			g.strokeStyle = c.border;
+			g.lineWidth = 2;
+			g.beginPath();
+			g.moveTo(X(0.05), ty);
+			g.lineTo(X(0.95), ty);
+			g.stroke();
+			for (const e of [LEFT, RIGHT]) {
+				g.fillStyle = c.border;
+				g.beginPath();
+				g.arc(X(e), ty, 4, 0, Math.PI * 2);
+				g.fill();
+			}
+			// Afterimages every 1/30 s of scene time: their spacing is the speed.
+			let lastT = -1;
+			for (const p of l.trail) {
+				if (p.t - lastT < 1 / 30) continue;
+				lastT = p.t;
+				g.globalAlpha = 0.35 * (1 - (t - p.t) / 0.3);
+				g.strokeStyle = l.held ? c.a : c.b;
+				g.lineWidth = 1.5;
+				g.beginPath();
+				g.roundRect(X(p.x) - size / 2, ty - size / 2, size, size, size * 0.28);
+				g.stroke();
+			}
+			g.globalAlpha = 1;
+			g.fillStyle = l.held ? c.a : c.b;
+			g.beginPath();
+			g.roundRect(X(x) - size / 2, ty - size / 2, size, size, size * 0.28);
+			g.fill();
+			// The finger, where it touches: on the block while it holds it.
+			if (s.down) {
+				g.fillStyle = 'rgba(127,127,127,0.55)';
+				g.beginPath();
+				g.arc(X(l.held ? x : fingerX), ty, 9, 0, Math.PI * 2);
+				g.fill();
+			}
+			// The latest event, next to the block for a moment.
+			if (l.event && t - l.event.t < 0.25) {
+				g.globalAlpha = 1 - (t - l.event.t) / 0.25;
+				g.fillStyle = l.event.text[0] === '触摸被忽略' ? c.a : c.muted;
+				g.textAlign = 'center';
+				g.font = '12px Inter Variable, system-ui, sans-serif';
+				g.fillText(l.event.text[en ? 1 : 0], X(x), ty + size / 2 + 16);
+				g.font = '13px Inter Variable, system-ui, sans-serif';
+				g.globalAlpha = 1;
+			}
+		});
+
+		// Loop: when the hand is done and every block has settled, start again after a pause.
+		if (t > SCRIPT_END && s.lanes.every((l) => !l.busy)) {
+			s.idle += dt;
+			if (s.idle > 0.9) reset();
 		}
-		// Velocity trace (fractions of the track per second); orange while the finger holds it.
-		const box = { x: 0, y: 100, w, h: h - 104 };
-		const segs: { pts: { t: number; v: number }[]; color: string; width: number }[] = [];
-		for (const p of s.hist) {
-			const color = p.down ? c.a : c.b;
-			const last = segs[segs.length - 1];
-			if (!last || last.color !== color) segs.push({ pts: last ? [last.pts[last.pts.length - 1]] : [], color, width: 2 });
-			segs[segs.length - 1].pts.push({ t: p.t, v: p.v });
-		}
-		plot(g, box, segs, { t0: t - 1.6, t1: t, v0: -4, v1: 4 }, c, en ? 'velocity (track widths / s)' : '速度（轨道宽度 / 秒）');
-	}, busy);
+	}, () => visible.current);
 
 	useEffect(() => {
-		const el = ref.current!;
-		// Play while on screen, and loop: once everything has settled, play again after a pause.
-		let visible = false;
-		let started = false;
-		let idleSince: number | null = null;
 		const io = new IntersectionObserver((es) => {
-			visible = es.some((e) => e.isIntersecting);
-			if (visible && !started) (started = true), replay();
+			visible.current = es.some((e) => e.isIntersecting);
+			if (visible.current) kick();
 		});
-		io.observe(el);
-		const loop = window.setInterval(() => {
-			if (!visible || busy()) return void (idleSince = null);
-			idleSince ??= performance.now();
-			if (performance.now() - idleSince > 400) (idleSince = null), replay();
-		}, 200);
-		return () => {
-			io.disconnect();
-			clearInterval(loop);
-		};
-		// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, []);
-
-	const replay = () => {
-		const s = st.current;
-		s.anim = null;
-		s.finger = null;
-		s.x = 0.2;
-		s.hist = [];
-		s.moved = now();
-		s.script = { t0: now(), i: 0 };
-		kick();
-	};
-
-	const labels: Record<Mode, [string, string]> = {
-		locked: ['定长曲线，动画中不收触摸', 'Fixed curve, input locked'],
-		tween: ['定长曲线，可抓住', 'Fixed curve, catchable'],
-		spring: ['弹簧，继承速度', 'Spring, keeps velocity'],
-	};
+		io.observe(ref.current!);
+		return () => io.disconnect();
+	}, [kick, ref]);
 
 	return (
 		<Figure
@@ -222,31 +224,16 @@ export default function ReleaseDemo({ n, lang = 'zh' }: { n?: number; lang?: Lan
 			lang={lang}
 			caption={
 				en
-					? 'A scripted hand throws the block right, catches it in flight and throws it back (the grey dot is the finger). Below, its velocity over the last 1.6 s: orange while held, blue while animating. A fixed curve restarts from zero speed at every release (a notch in the trace) and, if input is locked, drops the catch; the spring starts from the hand’s speed, and catching it is just another target.'
-					: '脚本模拟的手（灰点）把方块甩向右端，在飞行中抓住，再扔回左边。下方是最近 1.6 秒的速度：橙色为手指按住，蓝色为动画。定长曲线每次松手都从零速重新起步（曲线上的缺口），锁输入时还会丢掉“抓住”；弹簧从手的速度起步，抓住它只是换了一个目标。'
+					? 'One scripted hand moves three blocks at once: it pushes each to the right and lets go, catches it on the way, and throws it back. The faint outlines are where the block was over the last moments, so wide spacing means fast and tight spacing means slow. ① drops the catch: the animation is still playing; ② starts every animation from a standstill, so the block stalls at each release; ③ simply carries on at the speed the hand had.'
+					: '同一只脚本化的手同时操作三个方块：把它推向右边、松手，在途中抓住，再扔回左边。方块后面淡淡的轮廓是它刚才的位置，间隔大说明快，间隔小说明慢。① 抓不住，因为动画还在播；② 每次松手都从静止重新起步，于是方块在松手处顿一下；③ 直接按手当时的速度接着走。'
 			}
 		>
-			<div className="flex flex-col gap-4">
-				<div className="flex flex-wrap items-center justify-between gap-3">
-					<ToggleGroup
-						value={[mode]}
-						onValueChange={(v) => {
-							const m = (v[0] ?? mode) as Mode;
-							setMode(m);
-							st.current.mode = m;
-							replay();
-						}}
-						variant="outline"
-						size="sm"
-					>
-						{(Object.keys(labels) as Mode[]).map((m) => (
-							<ToggleGroupItem key={m} value={m}>
-								{labels[m][en ? 1 : 0]}
-							</ToggleGroupItem>
-						))}
-					</ToggleGroup>
+			<div className="flex flex-col gap-3">
+				<div className="flex items-center gap-3">
+					<Switch id="rel-slow" checked={slow} onCheckedChange={setSlow} />
+					<Label htmlFor="rel-slow">{en ? 'Slow motion' : '慢放'}</Label>
 				</div>
-				<canvas ref={ref} className="h-64 w-full" />
+				<canvas ref={ref} className="h-72 w-full" />
 			</div>
 		</Figure>
 	);

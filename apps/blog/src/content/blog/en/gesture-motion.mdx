@@ -1,6 +1,6 @@
 ---
-title: "Interruptible Gestures: Building a Coherent, Concurrent Animation System for a Mobile OS"
-description: "Gesture-driven system animation has to satisfy three things at once: every property has exactly one value at any moment, any frame can be interrupted, and several transitions can run at the same time. Starting from the flicker, dropped frames and unresponsive moments common in Android gesture animation, this article sorts such problems into twenty classes and distils seven general practices: physics instead of durations, one writer per property, orthogonal state regions, one clamped motion clock, interruption as a handover, transactional commits across processes, and measuring with the compositor's output as ground truth."
+title: "How to Build a Coherent, Interruptible, Concurrent Gesture Animation System for a Mobile OS"
+description: "From the moment a finger lands to the moment a window settles, one swipe home passes through several processes and several animations. Following a single gesture in time, this article explains why gesture animation so often flickers, stalls and jumps, and how to build an animation system that stays coherent, can be interrupted at any time, and lets several things happen at once."
 pubDate: 2026-12-08
 tags: [Interaction, Animation, Android, Systems design]
 ---
@@ -13,366 +13,342 @@ import HysteresisChart from '@/components/gesture-motion/HysteresisChart';
 import StallChart from '@/components/gesture-motion/StallChart';
 import CommitTimeline from '@/components/gesture-motion/CommitTimeline';
 import Mermaid from '@/components/gesture-motion/Mermaid';
-import ProblemCatalog from '@/components/gesture-motion/ProblemCatalog';
+import SymptomTable from '@/components/gesture-motion/SymptomTable';
 
-On a phone, "go to the home screen" stopped being a button long ago and became a gesture: the finger pushes up from the bottom edge, the app's window shrinks with the hand, and on release it flies back to its icon on the home screen. For this to feel natural, the system has to achieve three things at once:
+Almost every phone now navigates by gesture. Push up from the bottom edge and the app you are using shrinks into a small card; let go and it flies back into its icon on the home screen. Pause halfway and you are in the list of recent apps. Open an app, change your mind, and you can push it straight back.
 
-- **Coherent**: at any moment, every property on screen (the window's position, the home screen's scale, the background blur, …) has exactly one value, and both position and velocity are continuous across every handover.
-- **Interruptible**: at any frame of an animation, the finger can grab it again, turn it around, or start a new gesture, and the picture neither jumps nor pauses.
-- **Concurrent**: one app is still landing on its icon while another is already opening; a gesture starts while the previous launch animation has not finished. Several transitions run at the same time without stepping on each other.
+These look like separate animations, but they are one system responding to your hand without a break. For it to feel right, the system has to meet three requirements at the same time:
 
-Any one of these is easy on its own; the hard part is having all three hold together. Taking an Android launcher's swipe home, app launch and recents as the example, and aiming for the "fluid" feel of iOS 26/27, this article restates the common problems in a form that generalises to any mobile system, and gives a set of practices under which all three hold.
+- **Coherent**: everything on screen has one definite position at any moment, and neither its position nor its speed ever breaks.
+- **Interruptible**: at any frame of any animation, you can reach in and catch it, turn it around, or start the next gesture, and the picture neither jumps nor pauses.
+- **Concurrent**: one app is still flying back to its icon while another is already opening, and the two go their own ways without getting in each other's way.
 
-First, the result. Below is a simplified WebGL replica in which a scripted finger plays through several typical situations: a slow swipe home, a fast flick up, dragging halfway and putting it back, a tap mid-flight that turns it around, a swipe right after a tap to open, and opening one window while another is still landing.
+The demo below uses a scripted finger to play a few common moves in turn: a slow swipe home, a quick flick, a drag halfway and back, a tap that turns a window around in flight, a swipe right after a tap, and finally a burst of input faster than the animations themselves.
 
 <FluidWindowDemo client:idle n={1} lang="en" />
 
-All situations share one set of rules: each of the window's 24 rows is a set of critically damped springs, and every touch only gives these springs a new target. The sections that follow explain, one by one, why it is designed this way.
+Every scenario in the demo runs on the same rules; none of them has code of its own. This article is about where those rules come from. The examples are from Android, but the reasoning applies to any gesture-driven mobile system.
 
-## Why gesture animation is always "a little off"
+## Why gesture animation so often feels slightly off
 
-Anyone who has used a few Android phones has probably seen these: a window lands on its icon after a swipe home and the icon blinks; one gesture in a quick series "does nothing"; the window stalls for an instant at release, then slides away at a constant speed; the background blur turns sharp for a single frame; touching an animation mid-way makes the picture jump back to some intermediate state. Each lasts only a frame or two, but together they make up the overall impression of "not following the finger" or "not quite smooth".
+Anyone who has used a few Android phones has seen some of these: as a window lands on its icon during a swipe home, the icon blinks; in a quick series of moves, one gesture seems to do nothing; at the instant you let go the window pauses, then slides away; the blurred background turns sharp for a single frame. Each lasts a frame or two and is hard to call a bug on its own, but together they add up to the familiar feeling that the phone is not quite following your hand.
 
-These problems rarely come from one specific bug. They come from how system animation is usually built:
+They rarely come from a single wrong line of code. They come from the way system animation is usually put together:
 
-- **Features stacked one by one**: opening an app, going home, recents, background blur and home screen scale are each added by a different module, often by a different team, each with its own animator. Each is correct on its own, and each assumes the others do not exist.
-- **Durations as the unit**: "300ms on such-and-such a curve" goes from the design spec straight into code. The animation knows only its start and end, not the speed of the finger at that moment, and an interruption can only be "cancel, then start over".
-- **Scattered state**: the same property (say, the home screen's scale) may be written at once by a state animation, by logic that follows the wallpaper, and by a transition; whoever writes last is what appears on screen.
-- **Several processes**: the window belongs to the window manager, the view tree to the launcher process, and the final picture is assembled by the compositor. A change that "must appear in the same frame" can land in two frames as soon as it is split across two transactions.
-- **Flow driven by callbacks**: "do X when the animation ends" or "restore the icon once the transition finishes" is fine without interruptions; once one happens, a late callback rewrites state inside the new flow.
+- **Features are stacked one on top of another.** Opening apps, going home, recents, background blur and home screen zoom are often added by different modules, even different teams, each with its own animations. Each is fine on its own, but each assumes the others are not there.
+- **Animations are measured in durations.** The design says "300 ms, this easing curve", and the code does exactly that. Such an animation knows its start and end but not how fast your hand was moving, and when it is interrupted all it can do is cancel and start another one from scratch.
+- **Several parties change the same value.** The home screen's scale, for example, may be set by the state change animation, by logic that follows the wallpaper, and by the window transition. Whoever writes last is what you see.
+- **One frame comes from several processes.** More on this in the next section. Two changes that should appear together can land in two different frames if they travel by two different routes.
 
-Traced to the bottom, these symptoms come down to eight root causes: several writers for the same property, two drawers for the same object, chasing a moving target, several deformation models unaware of each other, geometric progress used in place of time, no authoritative kinematic state (position and velocity), multiple clocks, and two commit paths. Patching symptoms one at a time usually just moves the problem elsewhere; the seven sections that follow are the practices aimed at these eight root causes.
+This is why fixing such problems one at a time rarely works: fix one, and it tends to reappear somewhere else. What works better is a different way of building the system. The rest of this article follows one gesture in time (touch-down, dragging, letting go, flight, a change of mind, several things at once, and finally getting the frame onto the screen) and looks at what each stage has to get right.
 
-## One gesture touches several processes
+## Who is involved
 
-Before discussing specific practices, it is worth seeing clearly what actually happens in the system during a swipe home. Taking Android as the example<sup>14</sup> (iOS is structured differently, but it also has cross-process boundaries<sup>5</sup>):
+A single swipe home involves at least three parties. Their names differ between systems; these are the generic ones:
+
+- **The launcher**: the app that shows your icons, folders and widgets. It drives the swipe home and the window's flight.
+- **The window manager**: decides which window is in front and when a transition starts and ends. It runs in another process.
+- **The compositor** (SurfaceFlinger on Android): assembles every window's content into the final picture for each frame and sends it to the display.
+
+The compositor does not assemble windows as such but **layers**: each window, and sometimes part of a window, is a layer that can be moved, scaled, cropped and faded on its own. Changing a layer's properties does not require redrawing its content, so it is fast. Changes to layers are **committed in batches**: a batch either takes effect all together or not at all.
 
 <Mermaid
 	client:visible
 	n={2}
 	lang="en"
-	caption="The processes and transactions involved in one swipe home (simplified). The launcher process owns only its own view tree and a 'leash' layer that stands for the window; the window itself, and the start and end of the window animation, are committed in transactions by the window manager in another process; the final picture is composited by the compositor once per vsync. Any change that 'must appear in the same frame' can land in two frames as soon as it is split across two transactions."
+	caption="Messages between the three parties during a swipe home (simplified). In every frame the launcher does two things: it changes the layer the window lives on, and it redraws its own interface. The first takes effect in that frame; the second has to be drawn first and reaches the screen a frame later."
 	chart={`
 sequenceDiagram
-  participant I as Input
-  participant L as Launcher process
-  participant W as Window manager / Shell
+  participant H as Finger
+  participant L as Launcher
+  participant W as Window manager
   participant S as Compositor
-  I->>L: DOWN (finger already moving)
-  L->>W: Start recents transition
-  W-->>L: Window leash (start transaction)
+  H->>L: Down
+  L->>W: Start a transition
+  W-->>L: Hand over the window's layer
   loop Every frame
-    I->>L: MOVE
-    L->>S: Leash matrix and crop (transaction)
-    L->>S: New frame of the launcher view tree (buffer)
+    H->>L: Move
+    L->>S: Set the window layer's position and size
+    L->>S: The launcher's own redrawn frame (a frame later)
   end
-  I->>L: UP (release)
-  L->>L: Decide the end target, fly back to the icon
-  L->>W: Finish transition
-  W->>S: Finish transaction (window restored, layers reordered)
+  H->>L: Up
+  L->>L: Decide where to go; the window flies to its icon
+  L->>W: End the transition
+  W->>S: Window back in place
 `}
 />
 
-This diagram contains three facts that will come up again and again:
+Three things from this picture will come back again and again:
 
-1. When the finger goes down, the launcher's main thread has to set up the whole transition while the finger is already moving; any synchronous cross-process call here turns into touch latency.
-2. One frame on screen is assembled from several sources: the view tree the launcher process draws itself reaches the screen one frame later, while layer transactions written directly to the compositor take effect in the same frame.
-3. When a transition starts, ends or is interrupted, the window moves from one layer (surface) to another, committed by different processes at different moments.
+1. When the finger lands, the launcher has to set up the whole transition while the hand is already moving.
+2. One frame on screen comes from several sources, and they reach the screen at different times.
+3. When a transition starts, ends or is interrupted, the window moves from one layer to another, and those moves are committed by different processes at different moments.
 
-## Principle 1: Describe motion with physics, not durations
+## The moment of touch-down
 
-The first version turned every transition into a 500ms easeOutExpo. This is the most common way to write it in design specs, and it was where the problems started.
+A gesture begins when the finger lands, and a finger starts moving the moment it lands. In that moment the launcher has to create the transition, find the window's layer and prepare its state. If its main thread is doing anything slow, the first few millimetres of the finger's travel have no picture following them, and the gesture feels sticky.
 
-**Duration curves are independent of the hand.** The initial velocity of a fixed-length curve is determined by the curve itself: easeOutExpo's remaining distance is $$2^{-10t/T}$$, so it starts at about 14 times the remaining distance per second, whether the finger was pushing gently or flicked hard. On a slow release the window lurches forward; on a fast flick it first "brakes" at the release point and then accelerates. Worse, easeOutExpo's maximum velocity is at $$t=0$$: at 120Hz it covers 15% in the first frame, and the first frame of a transition is exactly the frame in which the system is busiest and most likely to stutter, so the stutter lands right on the biggest step.
+The slow work we found at that moment was all ordinary: resizing the navigation bar's window on every gesture (which means a synchronous round trip to the window manager, just when it is busy starting the transition); building a full stack trace for a log message; reading the screen's corner radius from resources several times per gesture; decoding the app icon in the first frame of the launch animation.
 
-**Duration curves cannot be interrupted.** If an animation is described by "start, end, duration", an interruption leaves only two choices: wait for it to finish (many systems simply drop new gestures during an animation), or start a new curve from the current position, which keeps position continuous but resets velocity to zero. The figure below compares three approaches with the same scripted hand:
+The fixes were just as ordinary. Keep what can stay (the navigation bar's window now keeps a size large enough for every case instead of being resized), cache what can be cached, and do early what can be done early (as soon as a finger touches an icon, a background thread renders it). The rule is simply: **at the moment of touch-down, the main thread does nothing that could be moved elsewhere.**
 
-<ReleaseDemo client:idle n={3} lang="en" />
+## While dragging: guessing where the hand is going
 
-Apple talked about this publicly as early as 2014<sup>1</sup>: since iOS 8, UIKit animations are "additive", meaning the displayed value is the model value plus a series of decaying offsets, so both position and velocity are continuous when the motion turns around, whereas "begin from current state" only preserves position. Two years later `UIViewPropertyAnimator`<sup>2</sup> made "pausable, scrubbable, reversible" a public API. The 2018 talk "Designing Fluid Interfaces"<sup>3</sup> stated the principle even more plainly: a gesture must be able to change direction at any moment, and there must be no timers between input and response.
+While you drag, the window follows your finger; that part is easy. The hard part is that the system has to keep asking: where does this hand want to go?
 
-### Closed-form springs
+On Android, that question is formally answered only when you let go. But the interface needs to know earlier: if the hand is heading home, the home screen icons should stay in the blurred background; if it has paused halfway, heading for recents, they should fade out to make room for the app cards. So in every frame the launcher asks the same question: has the hand stopped?
 
-What we ended up with is the critically damped spring, evaluated strictly **in closed form**: given an initial offset $$x_0$$ (relative to the target) and an initial velocity $$v_0$$, at any time
+The trouble comes when the hand slows down right at the boundary between stopped and not stopped.
+
+<HysteresisChart client:idle n={3} lang="en" />
+
+The obvious fix is to act on a new answer only once it has held for a while. That blocks the flips, but it delays every real answer by the same amount, so the interface reacts a beat after the hand has really stopped.
+
+A better fix is **hysteresis**: two lines instead of one. The hand counts as stopped only below the lower line, and as moving again only above the upper one; in between, the previous answer stands. Small wobbles near the boundary no longer flip the answer, and real pauses are not delayed. A Schmitt trigger in electronics and the thermostat in your home work the same way. One detail worth noting: the system's own pause detector already has hysteresis built in, so in the end we used its answer directly rather than adding a judgement of our own on top.
+
+## Letting go: catching the speed of the hand
+
+Letting go is the most important moment of the gesture: the hand stops being in control and the animation takes over. How well it takes over decides whether this feels like a throw or like putting something down and then pushing it again.
+
+Here are three common ways to take over. The blocks below are moved by one hand at once: it pushes each to the right and lets go, catches it on the way, and throws it back to the left.
+
+<ReleaseDemo client:idle n={4} lang="en" />
+
+① is the most common way to write it, and the reason touching an animation while it plays does nothing. ② can be caught, but every animation starts from a standstill, because a fixed-length curve has a starting speed of its own that has nothing to do with the hand: let go slowly and the window lurches forward; flick it and the window brakes at the release first. ③ is what we want: the animation carries on from the position and speed the hand left it with.
+
+### Springs
+
+What does ③ naturally is a spring. A spring cares about three things only: where its target is, where it is now, and how fast it is moving now. Hand it the hand's speed at release and it starts from that speed; give it a new target halfway and it turns toward that target from where it is and as fast as it is going, without a break.
+
+To describe a spring, Apple's two parameters are far easier to think with than stiffness and damping from a physics class<sup>4</sup>:
+
+- **response**: roughly how long it takes to get there, in seconds;
+- **damping ratio**: whether it overshoots. At 1 it just barely does not (called critical damping); below 1 it goes past and comes back.
+
+All our window motion uses springs with a damping ratio of 1. They have another very useful property: their position and speed at any moment can be computed directly, without stepping forward frame by frame. With an offset from the target of $$x_0$$, a speed of $$v_0$$ and $$\omega = 2\pi/\text{response}$$, the offset after a time $$t$$ is
 
 $$
-x(t) = \big(x_0 + (v_0 + \omega x_0)\,t\big)\,e^{-\omega t},\qquad
-v(t) = \big(v_0 - \omega(v_0 + \omega x_0)\,t\big)\,e^{-\omega t},
+x(t) = \big(x_0 + (v_0 + \omega x_0)\,t\big)\,e^{-\omega t}.
 $$
 
-where $$\omega = 2\pi/\text{response}$$. The parameters follow Apple's "response + damping ratio" notation<sup>4</sup>, corresponding to stiffness $$k=\omega^2$$ and damping $$c=2\zeta\omega$$. The closed form brings three properties that are used throughout the rest of the article:
+Computing it directly brings three benefits. Dropped frames or a change of refresh rate only change which points of the motion are shown, not the motion itself. A new target at any moment is seamless: compute the position and speed now and start again from there. And deciding whether the spring has come to rest can look at position and speed together, so it is never fooled at the instant the spring happens to pass through its target.
 
-- **It can be evaluated at any time.** Dropped frames and switches between 120Hz and 60Hz only change "which points on the curve are taken", not the curve itself; a spring integrated frame by frame (as Android's `SpringAnimation`<sup>12</sup> is) drifts with frame timing.
-- **Retargeting is exact.** Evaluate $$(x, v)$$ at time $$T$$ and solve again for the new target with $$T$$ as the origin. The spring equation is linear, so this is mathematically equivalent to UIKit's additive animations<sup>1,4</sup>; Facebook's Pop<sup>15</sup> also makes "change the target" the only way to change the direction of motion.
-- **Settling is never misjudged.** Settling is decided by the energy amplitude $$A=\sqrt{x^2+(v/\omega)^2}$$, which never increases, so it is never mistaken for "stopped" at the instant the spring crosses zero.
+### Keeping the designer's curve
 
-### What about the designer's curve
+Designs often specify a curve, such as a 500 ms easeOutExpo (fast at first, then gently settling). We did not want to lose how that looks, only to make it carry the hand's speed.
 
-The design specs still call for easeOutExpo, and we did not want to lose its look, only to make it "carry the hand's velocity". A useful observation here: easeOutExpo's remaining distance $$e^{-\lambda t}$$ ($$\lambda = 10\ln 2/T \approx 13.9\,\mathrm{s^{-1}}$$) is itself a critically damped spring, only with its initial velocity fixed at $$\lambda$$ times the remaining distance. So one can define the release rate as $$u = v_0/\text{remaining distance}$$ and solve for an $$\omega$$ such that the critically damped spring with initial velocity $$u$$
+The way to do this is to find a spring that nearly matches the curve when the hand is still, starts at the hand's speed when it is not, and finishes at about the same time either way. What exactly is matched shapes the feel: matching the overall lag of the two made the motion short and abrupt; matching how close both are to the end at 500 ms made it noticeably slow. What we kept was matching the moment both are 95% of the way there.
 
-$$
-r(t) = \big(1 + (\omega - u)\,t\big)\,e^{-\omega t}
-$$
+<ReleaseFitChart client:idle n={5} lang="en" />
 
-matches easeOutExpo on some metric. Which metric is chosen decides the feel:
+If the hand is faster than the curve's own start, a slower spring cannot take it over without overshooting the target; then the spring simply finishes at the hand's speed.
 
-<ReleaseFitChart client:idle n={4} lang="en" />
+## In flight: one owner per value
 
-We tried three. Matching the "total lag" (equal $$\int r\,dt$$, giving $$\omega \approx 2\lambda$$) felt short and abrupt; matching "convergence" ($$2^{-10}$$ left at 500ms, giving $$\omega\approx 1.34\lambda$$) was clearly too slow. What stayed was **matching the 95% time**: easeOutExpo reaches 95% at $$T_{95} = \ln 20/\lambda \approx 216\,\text{ms}$$; solve for $$\omega$$ such that
+After the release, the window is flying, the home screen is scaling and the background blur is changing. The most common problems now are not inside any one animation but between them.
 
-$$
-F(\omega) = \ln\!\big(1 + (\omega - u)\,T_{95}\big) - \omega T_{95} + \ln 20 = 0,
-$$
+A real example: during a slow swipe up, the home screen twitched slightly. In the end it turned out that two parties were writing its scale: this gesture's animation, and a piece of logic left over from the previous swipe home, which had not exited properly and kept setting the scale its own way. Both wrote every frame, the screen showed whichever wrote last, and which one wrote last could change from frame to frame.
 
-which Newton's method solves in a few steps. Released from rest, $$\omega \approx 1.58\lambda$$, reaching 90%/95%/99% at 177/216/302ms (easeOutExpo: 166/216/332ms). When the hand is faster than $$\lambda$$, take $$\omega = u$$ directly: any smaller $$\omega$$ would overshoot. Along the way there was also a back-and-forth of "roll everything back, then undo the rollback a few hours later"; the lesson is that **feel parameters must be compared under one and the same measurement**. Starting over on the strength of a single impression usually just swings between two options that are both wrong.
+<WriterFight client:idle n={6} lang="en" />
 
-## Principle 2: Exactly one writer per property
+The fix is not to let one side win but to **give every value exactly one way out**. Every visual property that moves (the home screen's scale, the icons' opacity, the strength of the blur, …) gets a "channel". A channel knows the value now, how fast it is changing and which target it is heading for. Only the channel itself writes the value to the screen; every other piece of logic can only tell it what it wants.
 
-A typical flaw that is hard to track down is "the home screen twitches during a slow swipe up". It turned out that the home screen's scale had three writers at once: the system's state animation, a "follower" that tracked the wallpaper zoom, and our own transition. A follower left over from the previous trip home had not exited, and it and the new gesture's state animation wrote the same property one after the other within the same frame. Whoever wrote last was what appeared on screen, and the order of the callbacks could differ every frame.
+A channel accepts three kinds of instruction:
 
-<WriterFight client:idle n={5} lang="en" />
+- **New target**: go to a new target, starting from the current position and speed. Because the speed carries over, it can change targets any number of times without a visible seam.
+- **Follow the hand**: equal the value the finger gives, while keeping the last few tens of milliseconds of samples to estimate the speed, ready to hand to a spring at the release.
+- **Jump**: the only way the picture may break. It has to give a reason and is logged, so it can be traced later.
 
-The fix is not to let one side "win", but to **give writes a single exit**: each visual property corresponds to a channel, which holds the value, the velocity and the current dynamics, and only one presenter may write it to the screen; every other participant submits only an **intent**. A channel exposes only three verbs:
-
-- `animTo(target, dynamics, t)`: head for the new target from the value and velocity at time $$t$$, so an interruption is never visible;
-- `track(value, eventTime)`: follow the input with zero latency, while estimating velocity by least squares over the last 50ms of samples;
-- `jump(value, reason)`: the only allowed discontinuity, which must state its reason and is logged.
-
-Jetpack Compose's `Animatable` / `MutatorMutex`<sup>13</sup>, HyperOS's `animTo` / `setTo`, and the structure we saw when reverse-engineering iOS SpringBoard (modifiers only answer queries; a controller is the only one that applies them) are implementations of the same idea. How intents become targets is decided by a **priority table**:
-
-<Mermaid
-	client:visible
-	n={6}
-	lang="en"
-	caption="From intent to pixels. Three orthogonal regions (host state, gesture, 0..N transition records) are combined into one 'home demand' by taking the first matching rule from top to bottom; the demand then looks up the target table to get each channel's target and dynamics; channels are evaluated every frame and written to views or layer transactions by the single presenter. The system's own writes are stopped by a guard and recorded in a 'host truth' ledger, and the truth is restored first when control is handed back."
-	chart={`
-flowchart TB
-  E1[Host state change] --> A[Region A: host state mirror]
-  E2[Gesture: down / verdict / release] --> B[Region B: gesture]
-  E3[Launch / close / cancel] --> C[Region C: transition records 0..N]
-  A --> D{{Home demand: priority table}}
-  B --> D
-  C --> D
-  D --> T[Target table: each channel's target and dynamics]
-  T --> CH[Channels: scale / alpha / blur …<br/>value + velocity + dynamics]
-  CH --> P[Presenter: the single writer]
-  P --> S[View properties / layer transactions]
-  H[The host's own writes] -. stopped by guard .-> LG[(Host truth ledger)]
-  LG -. restored on handback .-> P
-`}
-/>
-
-**The order of the rows is itself the design.** For example, "an unfinished open" ranks above "home", so when B is opened while A is closing, the home screen stays pushed back instead of first zooming in and then back out, which matches the behaviour we observed on iOS and ColorOS. In addition, every intercepted write must have **an owner and a deadline**: if the guard swallows the host's "make visible again" and we then miss a release, that property is stuck for good. So every channel is reconciled when it comes to rest, and the takeover phase has a real-time watchdog that forces a handback and logs it on timeout.
-
-## Principle 3: Split state into orthogonal regions, and decide on the input side
-
-A common way to write this is to give the whole transition one "phase" enum: `IDLE → DRAGGING → ANIMATING_HOME → …`. It breaks down immediately under concurrency: one window is closing, another is opening, and the finger has gone down again, so what is "the current phase"? We borrowed the **orthogonal regions** of Harel statecharts<sup>8</sup>: host state, gesture and transition records are each a small state machine, there can be 0..N transition records keyed by task id, and each record has its own life cycle.
+So when several parties want different things, who wins? We use a table of rules in order of priority. Every frame, everything currently going on (the state the system is in, what the hand is doing, which windows are in flight) is put together, and the first rule from the top that matches sets each channel's target.
 
 <Mermaid
 	client:visible
 	n={7}
 	lang="en"
-	caption="States of the gesture region (simplified). 'Lifted, end target unknown' is a state of its own: lifting the finger and the system announcing the end target are two events, and in between the verdict from the drag is kept. Phases advance only on events, never on timers or 'animation ended' callbacks; timeouts serve only as watchdogs."
+	caption="From what everyone wants to the pixels on screen. The system state, the gesture and each window in flight only record what has happened; a table of rules turns them into each channel's target; the channels move their values there with springs and are written to the screen through one single way out."
 	chart={`
-stateDiagram-v2
-  [*] --> Idle
-  Idle --> SwipeFromApp: Down at bottom edge
-  SwipeFromApp --> Lifted: Release (end target unknown)
-  Lifted --> Home: End target = home
-  Lifted --> BackToApp: End target = the same app
-  Lifted --> Recents: End target = recents
-  SwipeFromApp --> Idle: Cancel
-  Home --> Idle: Close record takes over
-  BackToApp --> Idle: Open record takes over
-  Recents --> Idle
+flowchart TB
+  A[System state] --> D{{Rules: first match from the top}}
+  B[Gesture: down / drag / up] --> D
+  C[Windows in flight: zero or more] --> D
+  D --> T[Each channel's target]
+  T --> CH[Channels: scale, opacity, blur, …]
+  CH --> P[The single way out]
+  P --> S[Screen]
 `}
 />
 
-During a drag, the system computes the end target only once, at the release, yet the launcher needs to know **in real time** "where the hand wants to go now": when the verdict is home, the icons stay in the blurred background; when it is recents, the icons fade out and the cards come in. This is where we hit the second big pitfall: when the hand slows down near the threshold, the verdict flips back and forth within a few frames, and each flip fades the icons and switches the blur method, which looks like flicker.
+The order of the rules is itself the design. For example, "a window is opening" sits above "going home", so if you open an app while another is closing, the home screen stays back rather than growing and then shrinking again.
 
-<HysteresisChart client:idle n={8} lang="en" />
+### One clock
 
-The first fix was "a verdict takes effect only after it has held for 150ms". It did remove the flicker, but at the cost of delaying every genuine verdict by 150ms. A better approach is to put the hysteresis **on the input side**: use different thresholds for entering and leaving. We later found that the system's own pause detector is already designed this way (a pause counts only after two consecutive readings below the slow threshold), so the core rule was changed to take its result directly. iOS does something similar: the pause is detected from the finger's deceleration, and the end target is decided by the position projected from momentum<sup>3</sup>. Another empirical number: for the icons' fade-out after the verdict changes, 100ms looks cut off with a knife, 350ms drags, and a 250ms smoothstep is just right.
+There is another requirement that is easy to miss: every channel must read the same clock. Time is read once per frame, and every animation is evaluated at that time. It sounds obvious, but a system built from several animation frameworks often has several clocks a frame apart, and two animations a frame apart gain or lose a frame of motion when they hand over.
 
-## Principle 4: One clock, with a clamped step
+The clock also has to be patient. Devices occasionally freeze for a moment, and if animations compute their positions from real time, each one leaps to where it should be when the freeze ends:
 
-All channels must share **one** motion clock: time is read once per frame, and every curve is evaluated at the same point in time. This sounds obvious, but in a system assembled from several frameworks there are in practice often several clocks: Animator has its own, SpringAnimation has its own, a hand-written `postFrameCallback` has yet another, and being one frame apart is the norm.
+<StallChart client:idle n={8} lang="en" />
 
-The second problem is stutter. When closed-form curves are evaluated in real time, a stutter turns into a **jump**: at the start of one gesture we measured a stall of about 60ms, and in the next frame the window jumped 540px in one step.
+So our clock moves forward by at most a few frames' worth of time per frame. What is left over is kept as a debt and paid back gradually; only when the debt grows too large does it catch up at once. A freeze then shows as everything pausing together and carrying on together, still in step. The fixed time step of game engines<sup>9</sup> is the same idea.
 
-<StallChart client:idle n={9} lang="en" />
+One more small detail involves the clock: the first frame of an animation should show where things are one frame in, not the starting point. Many animation frameworks only record the time in their first frame and redraw the start as it is, so every release is followed by one frame of standing still, right at the moment the hand lets go.
 
-The approach is the same idea as the "fixed timestep" of game engines<sup>9</sup>: the motion clock advances by $$\min(\Delta t_\text{real},\ 2.5\,\Delta t_\text{frame})$$ each frame, the withheld time is recorded as a debt, and only when the debt exceeds 100ms is it caught up at once and logged. A stutter then shows as a pause: all channels stop together and move on together, and their relative positions stay unchanged.
+## Changing its mind: an interruption is not a restart
 
-There is also a detail that is easy to overlook: **the first frame of an animation should draw the value at $$t = $$ one frame, not the start value**. Many animation frameworks only record the time in the first frame and redraw the start value, so every release is followed by one frame standing still, right at the moment the finger stops, which reads as a "hitch".
+The best test of whether a system is interruptible is this: **open an app, then immediately swipe it back.** The opening animation is still running when the next gesture starts.
 
-## Principle 5: An interruption is a handover, not "cancel + create"
+On screen, the window simply turns around. Inside the system, in a few tens of milliseconds, it moves between three layers: first the opening animation's layer, then, once the opening is cancelled, its own layer, and only then the new gesture's layer. The moves are committed by two processes separately, and the cancellation always arrives first.
 
-The situation that best tests whether a system is "interruptible" is **swiping up right after tapping to open an app**. The launch animation is still in flight and the window is on one layer; once the gesture starts, the window has to move onto another layer and be driven by the gesture. We measured that, within about 30ms, this window lives on three layers in turn:
+<Mermaid
+	client:visible
+	n={9}
+	lang="en"
+	caption="An interrupted app opening: one window handed over between three layers. If nobody looks after it in the gap in the middle, the window shows for one frame as it really is: square, opaque, undeformed."
+	chart={`
+sequenceDiagram
+  participant L as Launcher
+  participant W as Window manager
+  participant S as Compositor
+  Note over L,S: Opening in progress; the window is on the opening's layer
+  L->>L: Finger down; cancel the opening (note its look and speed)
+  W->>S: The window goes back to its own layer
+  L->>S: In the same batch, give it the opening's last look
+  W-->>L: Later: hand over the new gesture's layer
+  L->>S: Start from the noted position and speed, then ease into following the hand
+  L->>S: Clear what was left on the window's own layer
+`}
+/>
+
+A few lessons from this apply well beyond it.
+
+**A handover carries the speed.** The new party starts from the position and the speed the old one had. Carry the position without the speed and the window stops before speeding up again.
+
+**Measure speed on what is on screen, not on the finger.** When you swipe up, the window shrinks and rises with the hand, and moves on screen much more slowly than the finger. Hand the finger's speed to the window and a flick makes it suddenly accelerate. We record where the window actually is on screen in every frame, and fit its speed over the last short stretch. How it is fitted matters too: fitting a straight line to something that is slowing down overestimates its speed; a parabola gets it right.
+
+**What you leave on someone else's layer, you must take away.** To hide that one frame of the window as it really is, we set a deformation on the window's own layer. But the system never resets that setting, so from then on that app was clipped by an invisible mask every time it opened or closed, until the phone restarted. The rule now: anything written to someone else's layer is noted, and cleared by whoever wrote it once it is certainly no longer needed.
+
+**A "finished" notice can arrive late.** The following race happened about every other time when swiping right after a tap:
 
 <Mermaid
 	client:visible
 	n={10}
 	lang="en"
-	caption="An interrupted launch: one window, three layers, two processes. The cancel always arrives 3–14ms before the gesture's start transaction (without exception in 50 measurements); in between, the window is on its own surface, and if nobody draws the launch's last appearance there, it shows for one frame as a square, opaque, undeformed rectangle."
-	chart={`
-sequenceDiagram
-  participant L as Launcher process
-  participant W as Window manager / Shell
-  participant S as Compositor
-  Note over L,S: Launch animation running, window on the launch transition's leash
-  L->>L: Finger down, cancel the launch (record last shape and velocity)
-  W->>S: Finish transaction: window back on the task's own surface
-  Note over S: If nobody takes over, a bare window flashes here for one frame
-  L->>S: Write the launch's last appearance in the finish transaction
-  W-->>L: Start transaction: the gesture's leash (3–14ms later)
-  L->>S: Continue from the snapshot's extrapolated position and velocity, blend into tracking
-  L->>S: Clear the deformation written on the task surface (after both commit)
-`}
-/>
-
-This section has four lessons that generalise:
-
-**A handover must carry velocity.** The new writer has to start from the old writer's "position + velocity". Our first version had the snapshot interpolate linearly to the gesture's position, so the window first stopped dead and then moved at a constant speed; it only became continuous once we extrapolated from the launch's final velocity while blending into tracking with a spring. Estimating that final velocity also takes care: fitting a straight line to a spring that is braking hard reads a velocity about 2 times too fast; a least-squares parabola is accurate. "Inertialization"<sup>6</sup> and "dead blending"<sup>7</sup> in game animation deal with the same problem.
-
-**Measure velocity on the rendered object, not on the finger.** The window shrinks and rises with the finger, and the finger moves about 2.7 times as fast as the window; starting from the finger's velocity makes a fast flick "brake to a stop". We record each layer's on-screen rectangle every frame and estimate velocity by least squares over the last 50ms. The measurement has its own trap: the same layer is set twice every frame (the first time with the previous frame's transform), and if this is not handled, one frame counts as motion in zero time and the window inexplicably swells by 90px before going home.
-
-**State you write on someone else's layer must be cleared by you.** To get rid of that one frame of "bare window", we wrote the deformation onto the task's own surface; but the system never resets that property, so from then on every open and close of that app had a piece cut off by the mask, until the task was removed or the phone rebooted. The final rule: keep your own copy of the handle, and clear it in three places: in the start transaction, at the end of the handover, and after both sides' transactions are confirmed committed.
-
-**"End" callbacks can arrive late and undo your state.** The race below happens about half the time in the "swipe up right after tapping to open" situation:
-
-<Mermaid
-	client:visible
-	n={11}
-	lang="en"
-	caption="A late callback. The interrupted launch waits for the compositor to commit before finishing its floating icon, and when it finishes it makes the original icon on the home screen visible again, but by then the gesture has already hidden that icon (while the app is 'in the air', its icon should not appear on the home screen). The fix is to invert others' 'show' writes while the gesture holds the icon, and have the gesture restore it itself when it ends."
+	caption="A late notice. The interrupted opening waits for its last batch to take effect before tidying up, and tidying up shows the original icon on the home screen again. But the new gesture has already hidden it: the app is still in the air, so its icon should not be on the home screen."
 	chart={`
 sequenceDiagram
   participant G as New gesture
-  participant O as Interrupted launch
-  participant I as Home screen icon
-  G->>I: Hide (app in the air)
-  O->>O: Wait for compositor commit…
-  O->>I: Show (finish floating icon)
-  Note over I: Icon appears in the blurred background
-  rect rgba(217, 119, 6, 0.12)
-  Note over G,I: Fix: invert others' show while holding
-  O->>I: Show
-  I-->>I: Rewritten as hide
-  G->>I: Gesture restores it itself when it ends
-  end
+  participant O as Interrupted opening
+  participant I as Icon on the home screen
+  G->>I: Hide (the app is in the air)
+  O->>O: Waiting for its batch to take effect…
+  O->>I: Show (tidying up)
+  Note over I: The icon appears in the blurred background
 `}
 />
 
-The more general form: every asynchronous continuation carries a generation number, and a callback whose generation does not match is discarded when it comes back; for host code that cannot be given a generation, invert its writes while you hold the property. There is a related pitfall: the system **recycles** the floating icon's view object, so the handover logic of the previous launch "claimed" the next launch's icon. Any object that may be reused needs explicitly marked ownership.
+The fix is to number every flow, so a late notice whose number no longer matches is dropped; for system code that cannot be changed, the new gesture turns its "show" back into "hide" while it is in charge, and restores the icon itself when it ends. A related trap is object reuse: the system hands the icon view used by one opening to the next one, so the old flow claimed the new flow's icon. Anything that may be reused needs its owner written down.
 
-## Principle 6: Across processes, commit by transaction
+## Several things at once
 
-As Figure 2 showed, one frame on screen is assembled from several sources. This produced the most numerous class of flaws: **one-frame flaws**, such as a frame of black screen, a frame with a missing icon, a frame in which the blur suddenly turns sharp. Almost all of them come down to "two changes that should appear together ended up in two transactions, and therefore in two frames".
+Once all this is in place, concurrency comes almost for free. The key is not to describe the whole system with a single "current phase".
 
-<CommitTimeline client:idle n={12} lang="en" />
+Many implementations give transitions a phase variable: idle, dragging, going home, opening, … As soon as two things happen at once, that variable has no answer: one window is closing, another is opening, and the finger is down again; which phase is it? Instead, we split the system into parts that do not depend on each other: the system state is one, the gesture is another, and every window in flight has a record of its own. Several windows in flight means several records, each starting and ending on its own. Statecharts call this structure "orthogonal regions"<sup>8</sup>.
 
-Instances we met include: the flying icon's layer was hidden immediately while the real icon in the launcher's view tree reached the screen only in the next frame, so about one close in five lost the icon for a frame; a new blur layer was first created as a root of the display and then attached under the launcher window, and the attaching transaction was held back one frame by Shell's sync barrier, so the whole screen went black for a frame; the same layer mixed the "commit with the frame" and "commit immediately" paths, and 10 out of 180 frames came out of order. The rules come down to three:
+Several records may want to change the same value, such as the home screen's scale. They still only say what they want, and the rule table decides. Each flight draws its icon and its deformation on layers of its own, shared with no one.
 
-1. **Put changes that must appear together in the same transaction**; if one of them is a new frame of the view tree, attach the layer changes to that frame's transaction (Android's `applyTransactionOnDraw`, or merging SurfaceControl transactions<sup>12</sup>).
-2. **Remove the old representation only after the new one is confirmed on screen**: for example, the floating icon's removal is deferred until the compositor confirms it has committed the hide (a commit callback, plus a 100ms fallback).
-3. **One layer goes through one commit path only**; if you must switch, flush first, then switch.
+One kind of dependency needs special care: a closing window has to land on its icon, while the home screen holding the icon is itself scaling. The obvious approach is to make the window chase the icon's current position. But a target that moves by itself means the chaser needs prediction, lead, and a fallback for when it cannot catch up. We turned it around: the window's flight is computed in the home screen's unscaled coordinates and then multiplied by the home screen's scale in this frame. The window and the icon are always in the same coordinate system, and nothing needs chasing.
 
-The same idea applies to "switching between two implementations that look different", for example two blur algorithms: switch only at a moment when nothing is visible, or under conditions where both are identical pixel for pixel (for example, when the content is empty, placing the blur above or below it gives the same result).
+The window's own deformation is another example of concurrency. When iOS closes an app, the window seems to be sucked into its icon, the part nearest the icon narrowing first. You can think of it as many windows flying at once: cut the window into horizontal strips, each a whole window flying to the same icon on the same springs, with the strips nearer the icon moving faster. Because each strip is a spring that can be evaluated and retargeted at any moment, the deformation can be interrupted, turned around, or run alongside another flight at any time. The "Show the strips" switch in figure 1 shows them.
 
-## Principle 7: Concurrency comes from records, not locks
+## The last step: reaching the screen in the same frame
 
-With the previous six principles in place, concurrency comes almost for free:
+Computing the animation correctly is not enough; it still has to reach the screen correctly. This step causes the most problems and the hardest to notice: one frame of black, an icon missing for a frame, the blur turning sharp for a frame. Almost all of them have the same cause: **two changes that should appear together took two routes, and arrived in two frames.**
 
-- **Transitions are records, not phases.** Window parts are identified by task id and icon parts by slot; at most 4 are taken over at once, and a fifth is handed entirely to the system's native animation, so no visible flight is ever skipped.
-- **Each flight has its own layer and deformation.** A close's landing and the next launch's take-off often overlap; when they shared one icon layer, it was re-created twice in one frame. The problem went away after switching to a pool of at most three layers.
-- **Shared properties still have only one writer.** When two flights both want to change the home screen's scale, they submit intents, which the priority table combines.
-- **Dependencies by composition, not by chasing.** A closing window has to land on its icon, while the home screen the icon sits on is scaling. The first version made the window "chase" a moving target, which then needed prediction, lead and fallback timeouts; the final approach computes the flight in rest coordinates and multiplies by this frame's home screen scale, and after landing gives the real icon an opposite offset $$\delta = (r - P)\,\frac{S_\text{ref} - s}{s}$$ so it rests where the layer is.
+The classic example is the moment a window lands on its icon. The flying icon is a layer of its own, and changing it takes effect in that frame; the real icon on the home screen is drawn by the launcher and arrives a frame later. When the handover happens decides whether that frame has zero, one or two icons:
 
-The window's own deformation is another example of concurrency. The genie deformation of a closing window on iOS can be understood as "many windows flying at once, only at different paces": we cut the window into a number of rows, each a complete window rectangle running the same set of springs, with the response multiplied by a factor that varies with the row's position
+<CommitTimeline client:idle n={11} lang="en" />
 
-$$
-f(v) = 1 + m g - 2 m g\, e(v),
-$$
+Three rules follow:
 
-where $$v$$ is the row's vertical position, $$g$$ indicates which side of the window the icon is on, and $$e(v)$$ is a shape function such as $$\sqrt{v}$$. When opening, $$m = 0.231$$ and the rows near the icon lag behind; when closing, $$m = 0.45$$, applied only horizontally, and the rows near the icon narrow first. These parameters were fitted to frame-by-frame screen recordings of the iOS 27 simulator at six icon positions, and they reduced the edge error when opening from 57px to 29px (root mean square). Because every row is a closed-form spring, evaluating at any time, turning around and running concurrently are all exact; the "Show the rows" toggle in Figure 1 shows these rows.
+1. **Changes that must appear together go in the same batch.** If one of them is a redraw of the interface, attach the layer change to that redraw's batch so they arrive together.
+2. **Remove the old only after the new is confirmed on screen.** The flying icon, for example, is removed only after the compositor confirms that the batch showing the real icon has taken effect.
+3. **A layer takes one route only.** Committed sometimes with the interface's redraw and sometimes on its own at once, the two routes arrive in no fixed order.
 
-## Measurement: the compositor's output as ground truth
+This goes beyond icons. Switching between two implementations that look different (two blur algorithms, say) can only happen at a moment when no difference can be seen: either nothing is visible, or both draw exactly the same thing at that moment.
 
-In practice, the most valuable investment was not any animation rule but the measurement tools. What an app "thinks" it has drawn and what is actually on screen are two different things; a one-frame flaw is usually completely invisible in the logs.
+## How do you know it is really fixed?
+
+The easiest mistake in this kind of work is to trust your eyes, or your logs.
+
+Eyes are not enough because most of these problems last a single frame; on a screen showing 60 to 120 frames a second, you can usually tell that something is off but not which frame or where. Logs are not enough because an app only knows what it *meant* to draw: it records "hid the icon in this frame", but not in which frame that change actually took effect, or together with what.
+
+So what is being measured has to be defined precisely: **not what the app meant to draw, but the frame the compositor finally assembled and sent to the display.** A screen recording is the obvious approximation, but it is not reliable: recordings drop and compress frames, and often capture an intermediate stage rather than the final picture. At one point we believed the start of a closing animation put a heavy load on the GPU, and were about to optimise it; looking at the commands the GPU actually executed showed it was barely working, and the time went into waiting for another process's commit. Judging by the apparent cost alone, we would have optimised a bottleneck that did not exist.
 
 <Mermaid
 	client:visible
-	n={13}
+	n={12}
 	lang="en"
-	caption="The verification workflow. Touch replay writes directly to the input device (the system's built-in simulated input has an unstable delay of several hundred milliseconds and too few samples, so the velocities computed from it are wrong); compositor captures run at about 115 frames per second and are aligned frame by frame with trace timestamps; new rules first run in shadow mode, observing only and driving nothing, and take over only after they are confirmed to agree with the native verdicts."
+	caption="How we verify. Replayed touches stand in for the hand; the compositor's output is captured directly and lined up frame by frame with the animation's own records, by time, until a problem is pinned to one frame and one writer."
 	chart={`
 flowchart TB
-  S[Shadow mode: observe only, drive nothing] --> P
-  R[Touch replay: write to the input device] --> P[System under test]
-  P --> T[Trace: events and channel values]
-  P --> C[Compositor capture ≈115fps]
-  P --> Y[Layer tracks: matrix / crop / mask]
-  T --> M{Frame-by-frame alignment}
+  R[Replay recorded touches] --> P[System under test]
+  P --> T[The animation's records: events and every channel's value]
+  P --> C[Every frame the compositor sends out]
+  P --> Y[Every layer's position, size and crop per frame]
+  T --> M{Line up by time, frame by frame}
   C --> M
   Y --> M
-  M --> V[Per-frame checks: luminance / gradient energy / edges]
-  V --> F[Pin down one frame and one writer]
-  J[Logs replayed on the computer] --> F
+  M --> F[Pin it to one frame and one writer]
 `}
 />
 
-A few concrete techniques:
+A few parts of this are worth recommending:
 
-- **Compositor capture**: take the composited picture directly (not the app's own screenshot), named by milliseconds of the monotonic clock and aligned frame by frame with the trace. Computing luminance and gradient energy over a background region frame by frame, a sudden change in blur shows up as a spike (for example a jump from 0.63 to 1.19 within one frame).
-- **Layer tracks**: Perfetto's<sup>16</sup> layer snapshots show every layer's transform, crop and corner radius in every frame, so "which frame a layer was changed in, and by whom" is plain to see.
-- **GPU events**: a suspicion that "the GPU took 13ms at the start of a close" turned out, after checking the GPU driver's command batch events, to be only 0.3ms of GPU work; the rest was waiting on Shell's sync barrier. Without this step we might well have gone off to optimise a bottleneck that did not exist.
-- **Shadow mode**: the new core is first connected to the real event sources but drives nothing, only recording "if it were me, how would I decide". On the real device it disagreed with the native verdict 0 times in 51 gestures, and only then took over channel by channel. The core is a pure-language module (it depends on no platform classes), so logs can be replayed bit for bit on a computer; besides 102 unit tests, the 940 cells of the state transition table are exported as text, and every rule change must be reviewed again against that text.
-- **Degradation**: when our code throws in a frame or an event, every channel is handed back to the system on the spot and the withheld host calls are replayed. On failure it falls back to the native animation instead of drawing a wrong picture.
+- **Replay real touches.** The system's built-in simulated input has unsteady delays and too few samples; the speeds computed from it are wrong, and so is the feel it measures.
+- **Capture the composited picture directly.** Name every frame by its time and line it up with the animation's records. Compute the brightness and sharpness of the background, and the frame where the blur suddenly disappears shows up as an obvious spike.
+- **Watch first, then take over.** New logic is first connected to real events and only records what it would have done, driving nothing. Only once it agrees with the system's own decisions under real use does it take over, one channel at a time.
+- **On error, fall back.** If our own code fails, every channel goes straight back to the system's original animation. Better to fall back to the ordinary effect than to draw the wrong picture.
 
-Another class of problems comes from the platform's own optimisations and deserves a separate mention: background compilation inlines small methods into their callers, and inlined call sites bypass hooks, which shows up as "works in some places and not in others"; when the device runs too hot, the system turns off window blur; when the compositor's GPU cache is too small, the blur reallocates images every frame. None of these can be avoided by "writing the animation correctly"; they can only be covered by start-up self-checks, health status and degradation paths.
+## Finding the cause from the symptom
 
-## The main thread: the finger is already moving
+If you are tuning a gesture animation system, start from what you see and find the section about it:
 
-The last lesson has nothing to do with animation itself, yet it directly decides the feel: **at the moment a gesture starts, the main thread must not make synchronous cross-process calls, resolve resources or decode anything**, because the finger is already moving. The costs we found at that moment included: resizing the navigation bar window on every gesture (a synchronous IPC, 2–13ms, just as the window manager was busy starting the transition), formatting a full stack trace for a log message, reading the screen corner radius resources five times on every gesture, and decoding the icon on the main thread in the launch's first frame (about 4ms, over budget 6 times out of 10). The fixes were all plain: keep the window at a large enough size for good, cache, and pre-render on a background thread from the moment the finger touches the icon.
+<SymptomTable lang="en" />
 
-Research on touch latency shows that with direct touch, people can perceive latencies far below the standards of traditional interfaces<sup>10,11</sup>; for animation that "follows the hand", any frame arriving late reads as "sticky".
+## Still open
 
-## Limitations and unfinished work
+- Judging where the hand is going has not fully moved to hysteresis; one place still waits for a while before acting on a new answer.
+- The iOS behaviour used as a reference comes from frame-by-frame recordings of the simulator, not high-speed footage of a real device, and a few curves are only approximations.
+- Measurement can say which frame and which writer went wrong, but not whether the result looks good. That still comes down to a person looking at it, one case at a time.
 
-- The 150ms hold on verdicts still remains in one place in the implementation; input-side hysteresis has not fully replaced it yet.
-- The iOS reference data comes from frame-by-frame screen recordings of the iOS 27 simulator and reverse engineering of the system home screen, not from high-speed photography of a real device; some constants (for example the spring of the home screen scale going home) we approximate with an overdamped spring, which differs from the original curve by at most about 4%.
-- Whether users can perceive a difference must ultimately be judged by the human eye. Our measurements can tell you "which frame and which writer went wrong", but not "whether this looks good"; in this experiment the latter was still confirmed by a person, item by item.
+## Summary
 
-## Appendix: twenty kinds of problems
+A swipe home lasts a few hundred milliseconds from touch-down to landing, yet passes through several processes and several animations. What makes it coherent, interruptible and concurrent is not a cleverer curve but a few plain agreements:
 
-The body is organised by principle. Here common flaws are grouped by kind instead, each with the general principle, the instance we hit, and the practice we kept.
+- at the moment of touch-down, the main thread does nothing that could be moved elsewhere;
+- judging where the hand is going uses two lines, not one;
+- releases and handovers pass the speed along, with springs instead of fixed durations;
+- every value has one way out; everyone else only says what they want, and one place decides;
+- every animation reads one clock, and a freeze pauses them all together;
+- no single "current phase" describes the system; every thing in progress has a record of its own;
+- changes that must appear together go in the same batch;
+- right and wrong are judged by the picture the compositor finally sends to the display.
 
-<ProblemCatalog client:visible lang="en" />
+None of these is new on its own. The hard part is getting every module of a system assembled from many to keep to them.
 
-## Conclusion
+## Further reading
 
-Looking back, there is no new mathematics in this system: critically damped springs, orthogonal regions of statecharts, fixed timesteps and transactions are all textbook material. What decided the outcome was a few disciplines: every property has exactly one writer; every handover carries velocity; every phase advances only on events; every change that must appear together goes into the same transaction; and, always, right and wrong are judged by the frame actually composited on screen.
+1. Shaffer, J., & Matuschak, A. (2014). Building interruptible and responsive interactions. *WWDC 2014*, Session 236. https://developer.apple.com/videos/play/wwdc2014/236/
+2. Apple. (2016). Advances in UIKit animations and transitions. *WWDC 2016*, Session 216. https://developer.apple.com/videos/play/wwdc2016/216/
+3. Karunamuni, C., de Vries, N., & Alonso, M. (2018). Designing fluid interfaces. *WWDC 2018*, Session 803. https://developer.apple.com/videos/play/wwdc2018/803/
+4. Apple. (2023). Animate with springs. *WWDC 2023*, Session 10158. https://developer.apple.com/videos/play/wwdc2023/10158/
+5. Comeau, J. A friendly introduction to spring physics. https://www.joshwcomeau.com/animation/a-friendly-introduction-to-spring-physics/
+6. Holden, D. Spring-It-On: The game developer's spring-roll-call. https://theorangeduck.com/page/spring-roll-call
+7. Bollo, D. (2018). Inertialization: High-performance animation transitions in *Gears of War*. *GDC 2018*. https://www.gdcvault.com/play/1025331/
+8. Harel, D. (1987). Statecharts: A visual formalism for complex systems. *Science of Computer Programming*, 8(3), 231–274. https://doi.org/10.1016/0167-6423(87)90035-9
+9. Fiedler, G. (2004). Fix your timestep! https://gafferongames.com/post/fix_your_timestep/
+10. Luu, D. (2017). Computer latency: 1977–2017. https://danluu.com/input-lag/
+11. Ng, A., Lepinski, J., Wigdor, D., Sanders, S., & Dietz, P. (2012). Designing for low-latency direct-touch input. *Proc. UIST '12*, 453–464. https://doi.org/10.1145/2380116.2380174
+12. Android Developers. Animate movement using spring physics. https://developer.android.com/develop/ui/views/animations/spring-animation
+13. Perfetto. SurfaceFlinger and FrameTimeline data sources. https://perfetto.dev/docs/data-sources/frametimeline
 
----
-
-### References
-
-1.  Shaffer, J., & Matuschak, A. (2014). Building interruptible and responsive interactions. *WWDC 2014*, Session 236. https://developer.apple.com/videos/play/wwdc2014/236/
-2.  Apple. (2016). Advances in UIKit animations and transitions. *WWDC 2016*, Session 216. https://developer.apple.com/videos/play/wwdc2016/216/
-3.  Karunamuni, C., de Vries, N., & Alonso, M. (2018). Designing fluid interfaces. *WWDC 2018*, Session 803. https://developer.apple.com/videos/play/wwdc2018/803/
-4.  Apple. (2023). Animate with springs. *WWDC 2023*, Session 10158. https://developer.apple.com/videos/play/wwdc2023/10158/
-5.  Apple. (2014). Advanced graphics and animations for iOS apps. *WWDC 2014*, Session 419.
-6.  Bollo, D. (2018). Inertialization: High-performance animation transitions in *Gears of War*. *Game Developers Conference*. https://www.gdcvault.com/play/1025331/
-7.  Holden, D. Spring-It-On: The game developer's spring-roll-call; Dead blending. https://theorangeduck.com/page/spring-roll-call
-8.  Harel, D. (1987). Statecharts: A visual formalism for complex systems. *Science of Computer Programming*, 8(3), 231–274. https://doi.org/10.1016/0167-6423(87)90035-9
-9.  Fiedler, G. (2004). Fix your timestep! https://gafferongames.com/post/fix_your_timestep/
-10. Ng, A., Lepinski, J., Wigdor, D., Sanders, S., & Dietz, P. (2012). Designing for low-latency direct-touch input. *Proc. UIST '12*, 453–464. https://doi.org/10.1145/2380116.2380174
-11. Jota, R., Ng, A., Dietz, P., & Wigdor, D. (2013). How fast is fast enough? A study of the effects of latency in direct-touch pointing tasks. *Proc. CHI '13*, 2291–2300. https://doi.org/10.1145/2470654.2481317
-12. Android Developers. Animate movement using spring physics; `SurfaceControl.Transaction`. https://developer.android.com/develop/ui/views/animations/spring-animation
-13. Android Developers. Value-based animations (`Animatable`, `MutatorMutex`). https://developer.android.com/develop/ui/compose/animation/value-based
-14. AOSP. Launcher3 and WindowManager Shell transitions source (`android-17.0.0_r1`). https://android.googlesource.com/platform/packages/apps/Launcher3/
-15. Facebook. Pop: An extensible animation engine. https://github.com/facebookarchive/pop
-16. Perfetto. FrameTimeline and SurfaceFlinger layer data sources. https://perfetto.dev/docs/data-sources/frametimeline
-
-This research was done in collaboration with Claude.
+The demos, the experiments and this text were made together with Claude.

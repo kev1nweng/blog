@@ -83,8 +83,10 @@ export default function Mermaid({ chart, n, caption, lang = 'zh' }: { chart: str
 				sequence: { mirrorActors: false, messageAlign: 'center', boxMargin: 8, noteMargin: 8 },
 				flowchart: { curve: 'basis', padding: 12 },
 			});
-			const { svg } = await mermaid.render(`${id}-${dark ? 'd' : 'l'}`, chart.trim());
-			if (!cancelled) setSvg(svg);
+			const svgId = `${id}-${dark ? 'd' : 'l'}`;
+			const { svg } = await mermaid.render(svgId, chart.trim());
+			// Mermaid gives boxes and labels drop shadows, through both its stylesheet and filter attributes.
+			if (!cancelled) setSvg(svg.replace('</style>', `#${svgId} *{filter:none!important}</style>`));
 		})().catch((e) => !cancelled && setSvg(`<pre class="text-destructive text-xs">${String(e)}</pre>`));
 		return () => {
 			cancelled = true;

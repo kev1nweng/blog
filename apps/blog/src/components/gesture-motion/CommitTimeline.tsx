@@ -21,9 +21,9 @@ export default function CommitTimeline({ n, lang = 'zh' }: { n?: number; lang?: 
 	const en = lang === 'en';
 	const [s, setS] = useState<Strategy>('immediate');
 	const L = {
-		immediate: [en ? 'Hide the layer now' : '立刻隐藏图层', en ? 'Frame 3 shows no icon: a one-frame hole.' : '第 3 帧两边都没有图标：闪缺一帧。'],
-		late: [en ? 'Hide after the next frame' : '下一帧之后再隐藏', en ? 'Frame 4 shows both: a one-frame double (they are never pixel-identical).' : '第 4 帧两个图标同时在：重影一帧（两者从不逐像素一致）。'],
-		together: [en ? 'Hide with the view’s frame' : '随视图的那一帧一起提交', en ? 'The hide rides in the same transaction as the frame that draws the icon: exactly one icon in every frame.' : '隐藏和画出真图标的那一帧放在同一个事务里：每一帧恰好一个图标。'],
+		immediate: [en ? 'Hide the flying icon at once' : '立刻藏起飞行的图标', en ? 'Frame 3 shows no icon: a one-frame hole.' : '第 3 帧两边都没有图标：闪缺一帧。'],
+		late: [en ? 'Hide it a frame later' : '晚一帧再藏', en ? 'Frame 4 shows both: a one-frame double (they are never pixel-identical).' : '第 4 帧两个图标同时在：重影一帧（两者从不逐像素一致）。'],
+		together: [en ? 'Hide it in the same batch as the real icon' : '和真图标放进同一批提交', en ? 'Hiding the flying icon and showing the real one reach the screen together: exactly one icon in every frame.' : '“藏起飞行的图标”和“显示真图标”一起到达屏幕：每一帧恰好一个图标。'],
 	} as const;
 	const W = 600;
 	const col = (f: number) => 120 + (f - 1) * 80;
@@ -34,8 +34,8 @@ export default function CommitTimeline({ n, lang = 'zh' }: { n?: number; lang?: 
 			lang={lang}
 			caption={
 				en
-					? 'A flying icon (orange, its own compositor layer) hands over to the real icon (blue, drawn by the app and composited one frame after it is drawn). The hand-over is decided in frame 3. Changes that must appear together have to reach the compositor in the same transaction.'
-					: '飞行中的图标（橙色，独立的合成层）交接给真图标（蓝色，由应用绘制，画完后一帧才被合成上屏）。交接在第 3 帧决定。必须同时出现的变化，要以同一个事务到达合成器。'
+					? 'The end of a flight back home. The icon that flew (orange) is a separate layer, so hiding it takes effect in the very next frame; the real icon on the home screen (blue) is drawn by the home screen app, and what it draws reaches the screen one frame later. The swap is decided in frame 3. Pick a strategy and look at the bottom row.'
+					: '飞回桌面的最后一刻。飞行的图标（橙色）是一个单独的图层，藏起它下一帧就生效；桌面上的真图标（蓝色）由桌面应用自己画，画好的内容要再晚一帧才到屏幕上。交接在第 3 帧决定。选一种做法，看最下面一行。'
 			}
 		>
 			<div className="flex flex-col gap-4">
@@ -48,8 +48,8 @@ export default function CommitTimeline({ n, lang = 'zh' }: { n?: number; lang?: 
 				</ToggleGroup>
 				<svg viewBox={`0 0 ${W} 200`} className="w-full font-sans text-[11px]" role="img" aria-label={L[s][1]}>
 					<g className="fill-muted-foreground">
-						<text x={0} y={rowY.view + 4}>{en ? 'App draws' : '应用绘制'}</text>
-						<text x={0} y={rowY.tx + 4}>{en ? 'Layer txn' : '图层事务'}</text>
+						<text x={0} y={rowY.view + 4}>{en ? 'App draws' : '桌面应用画'}</text>
+						<text x={0} y={rowY.tx + 4}>{en ? 'Layer change' : '改图层'}</text>
 						<text x={0} y={rowY.screen + 4}>{en ? 'On screen' : '屏幕上'}</text>
 					</g>
 					{FRAMES.map((f) => {

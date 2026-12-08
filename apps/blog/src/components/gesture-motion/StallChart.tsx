@@ -35,8 +35,8 @@ export default function StallChart({ n, lang = 'zh' }: { n?: number; lang?: Lang
 		return max;
 	}, [data]);
 	const config = {
-		real: { label: en ? 'Evaluated at wall-clock time' : '按真实时间求值', color: 'var(--series-gauss)' },
-		clamped: { label: en ? 'Motion clock, ≤ 2.5 frames per frame' : '运动时钟：每帧 ≤ 2.5 帧间隔', color: 'var(--series-disc)' },
+		real: { label: en ? 'Follows the real clock' : '跟着真实时间走', color: 'var(--series-gauss)' },
+		clamped: { label: en ? 'Its own clock, at most 2.5 frames per frame' : '自己的时钟：每帧最多走 2.5 帧', color: 'var(--series-disc)' },
 	} satisfies ChartConfig;
 	return (
 		<Figure
@@ -44,12 +44,12 @@ export default function StallChart({ n, lang = 'zh' }: { n?: number; lang?: Lang
 			lang={lang}
 			caption={
 				en
-					? `A 1000 px flight sampled at 120 Hz with one stalled frame (shaded). Evaluated at the wall clock, the next frame jumps ${jump} px; on a clamped motion clock the stall shows as a pause and the motion arrives a little later instead.`
-					: `一段 1000px 的飞行，120Hz 采样，中间有一帧卡住（阴影）。按真实时间求值，下一帧一步跳 ${jump}px；用钳制过的运动时钟，卡顿只表现为一次停顿，代价是晚到一点点。`
+					? `The position of a window flying 1000 px, one dot per frame at 120 frames a second, while the device freezes once (shaded). An animation that asks the real clock where it should be makes up for the freeze in one go: the next frame jumps ${jump} px. One that keeps its own clock and lets it advance at most 2.5 frames per frame just pauses, and arrives a moment later.`
+					: `一个窗口飞行 1000px 时的位置，每秒 120 帧、每帧一个点，中间设备卡住一次（阴影）。按真实时间算“现在该在哪”的动画，会在卡顿后一次补齐：下一帧一步跳 ${jump}px。用自己的时钟、每帧最多前进 2.5 帧的动画，只是停一下，晚一点到。`
 			}
 		>
 			<div className="flex flex-col gap-5">
-				<Control label={en ? 'Stall' : '卡顿时长'} value={stall} min={10} max={120} step={5} onChange={setStall} format={(v) => `${v} ms`} />
+				<Control label={en ? 'How long the device freezes' : '设备卡住多久'} value={stall} min={10} max={120} step={5} onChange={setStall} format={(v) => `${v} ms`} />
 				<ChartContainer config={config} className="aspect-auto h-64 w-full">
 					<LineChart data={data} margin={{ left: 0, right: 12, top: 8 }}>
 						<CartesianGrid vertical={false} />

@@ -76,6 +76,7 @@ export default function HysteresisChart({ n, lang = 'zh' }: { n?: number; lang?:
 		g.fillStyle = c.muted;
 		g.font = '11px Inter Variable, system-ui, sans-serif';
 		g.fillText(en ? 'finger speed' : '手指速度', 6, top.y + 14);
+		g.fillText(en ? 'below the dashed line: the hand has stopped' : '虚线以下：手停住了', 6, Y(THRESHOLD) + 14);
 		// Verdict lanes.
 		const lane = (y: number, vals: boolean[], label: string, color: string) => {
 			g.fillStyle = c.muted;
@@ -88,8 +89,8 @@ export default function HysteresisChart({ n, lang = 'zh' }: { n?: number; lang?:
 			g.strokeStyle = c.border;
 			g.strokeRect(0.5, y + 15.5, w - 1, 10);
 		};
-		lane(h - 62, result.raw, en ? 'raw verdict: recents' : '原始判定：多任务', c.b);
-		lane(h - 30, result.acted, en ? 'acted on' : '实际生效', c.a);
+		lane(h - 62, result.raw, en ? 'each frame’s answer: has the hand stopped?' : '每一帧的判断：手停住了吗', c.b);
+		lane(h - 30, result.acted, en ? 'what the home screen follows' : '桌面实际按哪个判断来变', c.a);
 	}, () => false);
 
 	return (
@@ -98,25 +99,25 @@ export default function HysteresisChart({ n, lang = 'zh' }: { n?: number; lang?:
 			lang={lang}
 			caption={
 				en
-					? 'A hand slowing down near the “pause → recents” threshold. Each flip of the verdict that is acted on fades the home screen’s icons and swaps the blur, so a raw threshold reads as flicker. A hold time removes the flicker but delays every true verdict by the same amount; a band on the input (enter and leave at different speeds) removes it without delay.'
-					: '一只在“停顿 → 多任务”阈值附近减速的手。每次生效的判定翻转都会让桌面图标淡出、切换模糊方式，所以直接用阈值，看起来就是闪烁。持续时间能消掉闪烁，但每一次真正的判定也被同样地推迟；在输入侧加一个滞回带（进入和退出用不同的速度）则不带来延迟。'
+					? 'A hand slowing down while it swipes up. If it stops, the system will open the list of recent apps, so the home screen fades its icons out; if it moves on, the icons stay. Near the line, the answer flips back and forth within a few frames, and every flip fades the icons out or in: flicker. Waiting before acting hides the flips but delays every real answer by as long as you wait; using two lines (stop below one, move again above the other) removes the flips without the delay.'
+					: '一只在上滑中途减速的手。手停住，系统就会打开最近任务列表，于是桌面图标淡出；手继续走，图标留着。在那条线附近，判断几帧之内来回翻转，每翻一次图标就淡出或淡入一次，看起来就是闪。等一会儿再采用可以挡住翻转，但每一次真正的判断也都晚了同样的时间；改用两条线（低于下面一条才算停住，高于上面一条才算重新动起来），翻转消失，也没有额外的延迟。'
 			}
 		>
 			<div className="flex flex-col gap-5">
 				<div className="grid gap-5 sm:grid-cols-2">
-					<Control label={en ? 'Hold before acting' : '判定持续多久才生效'} value={hold} min={0} max={300} step={10} onChange={setHold} format={(v) => `${v} ms`} />
+					<Control label={en ? 'Wait before acting on a new answer' : '新的判断要保持多久才采用'} value={hold} min={0} max={300} step={10} onChange={setHold} format={(v) => `${v} ms`} />
 					<div className="flex items-center justify-between gap-3 text-sm">
-						<Label htmlFor="hy-band">{en ? 'Band on the input (±0.12)' : '输入侧滞回带（±0.12）'}</Label>
+						<Label htmlFor="hy-band">{en ? 'Two lines: stop and go at different speeds' : '两条线：停住和重新动起来分开判断'}</Label>
 						<Switch id="hy-band" checked={band} onCheckedChange={setBand} />
 					</div>
 				</div>
 				<canvas ref={ref} className="h-64 w-full" key={`${hold}-${band}`} />
 				<div className="flex flex-wrap gap-2">
 					<Badge variant={result.flips > 1 ? 'destructive' : 'secondary'} className="tabular-nums">
-						{en ? 'Flips acted on' : '生效的翻转'}: {result.flips}
+						{en ? 'Home screen switched' : '桌面来回切换'}: {result.flips}{en ? ' times' : ' 次'}
 					</Badge>
 					<Badge variant="outline" className="tabular-nums">
-						{en ? 'First recents verdict at' : '首次判为多任务'}: {result.firstPause ?? '—'} ms
+						{en ? 'First reacts to the stop at' : '第一次对“停住”做出反应'}: {result.firstPause ?? '—'} ms
 					</Badge>
 				</div>
 			</div>

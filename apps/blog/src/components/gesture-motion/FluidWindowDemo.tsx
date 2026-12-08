@@ -305,12 +305,20 @@ export default function FluidWindowDemo({ n, lang = 'zh' }: { n?: number; lang?:
 		let scriptT0 = 0;
 		let finger: { x: number; y: number; down: boolean } | null = null;
 		let trail: { x: number; y: number; t: number }[] = [];
-		// Each scenario loops: once everything has settled, it plays again after a pause.
+		// The scenarios play as a playlist: once everything has settled, the next one starts after a pause
+		// (after the last, the first again). Picking one jumps there and carries on from it.
 		let visible = false;
 		let loopTimer = 0;
 		const scheduleLoop = () => {
 			clearTimeout(loopTimer);
-			if (visible) loopTimer = window.setTimeout(() => play.current(scenarioRef.current), 1400);
+			if (!visible) return;
+			loopTimer = window.setTimeout(() => {
+				const i = SCENARIOS.findIndex((x) => x.key === scenarioRef.current);
+				const next = SCENARIOS[(i + 1) % SCENARIOS.length].key;
+				scenarioRef.current = next;
+				setScenario(next);
+				play.current(next);
+			}, 1400);
 		};
 		play.current = (key: string) => {
 			clearTimeout(loopTimer);

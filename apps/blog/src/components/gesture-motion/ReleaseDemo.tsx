@@ -3,6 +3,7 @@ import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
 import { Figure, type Lang } from '@/components/lens-blur/Figure';
 import { useCanvas } from './canvas';
+import { drawHand } from './hand';
 import { fitVelocity, releaseOmega, Spring } from './motion';
 
 type Mode = 'locked' | 'tween' | 'spring';
@@ -29,7 +30,7 @@ const FINGER: { t: number; x: number; down: boolean }[] = (() => {
 })();
 const SCRIPT_END = 0.85;
 
-type Event = { text: [string, string]; t: number };
+type Event = { text: [string, string]; t: number; side?: number };
 
 /** One lane: a block on a track, moved by the hand or by its animation. */
 class Lane {
@@ -39,6 +40,9 @@ class Lane {
 	samples: { t: number; x: number }[] = [];
 	trail: { t: number; x: number }[] = [];
 	event: Event | null = null;
+	/** Where the hand touched, relative to the finger's script position, and where it lifted. */
+	touchDx = 0;
+	liftX = LEFT;
 	constructor(public mode: Mode) {}
 
 	at(t: number, fingerX: number) {
@@ -61,6 +65,7 @@ class Lane {
 		return x;
 	}
 	press(t: number, fingerX: number, first: boolean) {
+		this.touchDx = this.at(t, fingerX) - fingerX;
 		if (this.anim && this.mode === 'locked') {
 			this.event = { text: ['触摸被忽略', 'touch ignored'], t };
 			return;
@@ -69,12 +74,13 @@ class Lane {
 		this.anim = null;
 		this.held = { dx: x - fingerX };
 		this.samples = [{ t, x }];
-		if (!first) this.event = { text: ['抓住', 'caught'], t };
+		if (!first) this.event = { text: ['抓住', 'caught'], t, side: 0 }; // it turns around here: above
 	}
 	move(t: number, fingerX: number) {
 		if (this.held) this.samples.push({ t, x: this.at(t, fingerX) });
 	}
 	release(t: number, fingerX: number) {
+		this.liftX = fingerX + this.touchDx;
 		if (!this.held) return;
 		const x = this.at(t, fingerX);
 		const v = fitVelocity(this.samples);
@@ -102,10 +108,10 @@ export default function ReleaseDemo({ n, lang = 'zh' }: { n?: number; lang?: Lan
 	const slowRef = useRef(slow);
 	slowRef.current = slow;
 	const visible = useRef(false);
-	const sim = useRef({ lanes: MODES.map((m) => new Lane(m)), t: 0, last: 0, i: 0, down: false, idle: 0 });
+	const sim = useRef({ lanes: MODES.map((m) => new Lane(m)), t: 0, last: 0, i: 0, down: false, idle: 0, press: 1 });
 
 	const reset = () => {
-		sim.current = { lanes: MODES.map((m) => new Lane(m)), t: 0, last: 0, i: 0, down: false, idle: 0 };
+		sim.current = { lanes: MODES.map((m) => new Lane(m)), t: 0, last: 0, i: 0, down: false, idle: 0, press: 1 };
 	};
 
 	const [ref, kick] = useCanvas((g, w, h, ms, c) => {
@@ -135,6 +141,11 @@ export default function ReleaseDemo({ n, lang = 'zh' }: { n?: number; lang?: Lan
 			fingerX = a.x + ((b.x - a.x) * (t - a.t)) / (b.t - a.t);
 			for (const l of s.lanes) l.move(t, fingerX);
 		} else if (a) fingerX = a.x;
+		// Between a lift and the next touch the hand moves over to where it will touch: the block.
+		const hover = a && !a.down && b ? Math.min(1, (t - a.t) / ((b.t - a.t) * 0.8)) : 0;
+		const glide = hover * hover * (3 - 2 * hover);
+		// Pressed, the glove shrinks (pushed onto the glass); lifted, it grows back. Eased, in scene time.
+		s.press += ((s.down ? 1 : 0) - s.press) * (1 - Math.exp(-dt * (slowRef.current ? 0.35 : 1) * 30));
 
 		// Layout: three lanes, each a caption line and a track.
 		const laneH = (h - 8) / 3;
@@ -144,9 +155,12 @@ export default function ReleaseDemo({ n, lang = 'zh' }: { n?: number; lang?: Lan
 		const size = Math.min(40, laneH * 0.5);
 		g.font = '13px Inter Variable, system-ui, sans-serif';
 		g.textBaseline = 'alphabetic';
+		const unit = size / 18;
+		const drawHandAt = (px: number, py: number) => drawHand(g, px - 0.2 * unit, py - 2 * unit * (1 - s.press), unit * (1.25 - 0.25 * s.press), 1 - s.press);
+		const hands: [number, number][] = [];
 		s.lanes.forEach((l, k) => {
 			const top = 4 + k * laneH;
-			const ty = top + laneH * 0.62;
+			const ty = top + laneH * 0.48;
 			const x = l.at(t, fingerX);
 			l.trail.push({ t, x });
 			l.trail = l.trail.filter((p) => p.t > t - 0.3);
@@ -183,24 +197,27 @@ export default function ReleaseDemo({ n, lang = 'zh' }: { n?: number; lang?: Lan
 			g.beginPath();
 			g.roundRect(X(x) - size / 2, ty - size / 2, size, size, size * 0.28);
 			g.fill();
-			// The finger, where it touches: on the block while it holds it.
-			if (s.down) {
-				g.fillStyle = 'rgba(127,127,127,0.55)';
-				g.beginPath();
-				g.arc(X(l.held ? x : fingerX), ty, 9, 0, Math.PI * 2);
-				g.fill();
-			}
+			// The hand: on the block while it holds it, sliding over it when the touch is ignored.
+			const handX = s.down ? (l.held ? x : fingerX + l.touchDx) : l.liftX + (x - l.liftX) * glide;
+			hands.push([X(handX), ty]);
 			// The latest event, next to the block for a moment.
 			if (l.event && t - l.event.t < 0.25) {
 				g.globalAlpha = 1 - (t - l.event.t) / 0.25;
 				g.fillStyle = l.event.text[0] === '触摸被忽略' ? c.a : c.muted;
-				g.textAlign = 'center';
+				// Beside the block, clear of the hand below it and of the trail behind it: on the side it was
+				// heading when the event happened, or above it where that side runs off the track.
+				l.event.side ??= x >= (l.trail[0]?.x ?? x) ? (X(x) < w * 0.8 ? 1 : 0) : X(x) > w * 0.2 ? -1 : 0;
+				const side = l.event.side;
+				g.textAlign = side > 0 ? 'left' : side < 0 ? 'right' : 'center';
 				g.font = '12px Inter Variable, system-ui, sans-serif';
-				g.fillText(l.event.text[en ? 1 : 0], X(x), ty + size / 2 + 16);
+				g.fillText(l.event.text[en ? 1 : 0], X(x) + side * (size / 2 + 8), side ? ty + 4 : ty - size / 2 - 6);
 				g.font = '13px Inter Variable, system-ui, sans-serif';
 				g.globalAlpha = 1;
 			}
 		});
+
+		// The hands last, over every lane.
+		for (const [hx, hy] of hands) drawHandAt(hx, hy);
 
 		// Loop: when the hand is done and every block has settled, start again after a pause.
 		if (t > SCRIPT_END && s.lanes.every((l) => !l.busy)) {
@@ -224,8 +241,8 @@ export default function ReleaseDemo({ n, lang = 'zh' }: { n?: number; lang?: Lan
 			lang={lang}
 			caption={
 				en
-					? 'One scripted hand moves three blocks at once: it pushes each to the right and lets go, catches it on the way, and throws it back. The faint outlines are where the block was over the last moments, so wide spacing means fast and tight spacing means slow. ① drops the catch: the animation is still playing; ② starts every animation from a standstill, so the block stalls at each release; ③ simply carries on at the speed the hand had.'
-					: '同一只脚本化的手同时操作三个方块：把它推向右边、松手，在途中抓住，再扔回左边。方块后面淡淡的轮廓是它刚才的位置，间隔大说明快，间隔小说明慢。① 抓不住，因为动画还在播；② 每次松手都从静止重新起步，于是方块在松手处顿一下；③ 直接按手当时的速度接着走。'
+					? 'One scripted hand moves three blocks at once: it pushes each to the right and lets go, catches it on the way, and throws it back. The glove is the hand: small while it presses on the screen, larger while it is lifted. The faint outlines are where the block was over the last moments, so wide spacing means fast and tight spacing means slow. ① drops the catch: the animation is still playing; ② starts every animation from a standstill, so the block stalls at each release; ③ simply carries on at the speed the hand had.'
+					: '同一只脚本化的手同时操作三个方块：把它推向右边、松手，在途中抓住，再扔回左边。手套是那只手：按在屏幕上时变小，抬起时变大。方块后面淡淡的轮廓是它刚才的位置，间隔大说明快，间隔小说明慢。① 抓不住，因为动画还在播；② 每次松手都从静止重新起步，于是方块在松手处顿一下；③ 直接按手当时的速度接着走。'
 			}
 		>
 			<div className="flex flex-col gap-3">
@@ -233,7 +250,7 @@ export default function ReleaseDemo({ n, lang = 'zh' }: { n?: number; lang?: Lan
 					<Switch id="rel-slow" checked={slow} onCheckedChange={setSlow} />
 					<Label htmlFor="rel-slow">{en ? 'Slow motion' : '慢放'}</Label>
 				</div>
-				<canvas ref={ref} className="h-72 w-full" />
+				<canvas ref={ref} className="h-80 w-full" />
 			</div>
 		</Figure>
 	);

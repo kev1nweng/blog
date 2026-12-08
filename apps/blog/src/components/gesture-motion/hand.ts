@@ -1,56 +1,62 @@
 /**
- * A pointing-hand cursor in the style of the classic Mac glove: a white glove with a dark outline,
- * the index finger up. Drawn with its fingertip at (x, y); `k` is pixels per unit (the glove is about
- * 14 × 21 units). `lift` 0..1 adds a soft shadow under it, for a hand held above the screen.
+ * A pointing-hand cursor after the macOS one: a white hand with a thin dark outline, the index finger
+ * up, three curled fingers with grey creases and the thumb reaching down-left. Drawn with its
+ * fingertip at (x, y); `k` is pixels per unit (the hand is about 13 × 19 units). `lift` 0..1 adds a
+ * soft shadow under it, for a hand held above the screen.
  */
-let shapes: Path2D[] | null = null;
+let outline: Path2D | null = null;
+let creases: Path2D | null = null;
 
 function build() {
-	const rr = (x0: number, y0: number, x1: number, y1: number, r: number | number[]) => {
-		const p = new Path2D();
-		p.roundRect(x0, y0, x1 - x0, y1 - y0, r);
-		return p;
-	};
-	const thumb = new Path2D();
-	thumb.ellipse(-2.4, 13.4, 2.9, 1.55, 0.65, 0, Math.PI * 2);
-	return [
-		rr(-1.5, 0, 1.5, 12, 1.5), // index finger
-		rr(1.4, 6.6, 4.2, 13, 1.4), // middle knuckle
-		rr(4.1, 7.4, 6.9, 13, 1.4), // ring knuckle
-		rr(6.8, 8.4, 9.4, 13.5, 1.3), // little knuckle
-		thumb,
-		rr(-1.5, 10, 9.4, 19.5, [1, 1, 4, 3.5]), // palm
-		rr(-0.4, 18.6, 8.4, 21.4, 0.8), // cuff
-	];
+	const p = new Path2D();
+	p.moveTo(-1.3, 1.3);
+	p.arc(0, 1.3, 1.3, Math.PI, 0);
+	p.lineTo(1.3, 7.4);
+	// The three curled fingers, each a low bump.
+	p.quadraticCurveTo(2.6, 5.4, 3.9, 7.4);
+	p.quadraticCurveTo(5.1, 5.9, 6.3, 7.9);
+	p.quadraticCurveTo(7.4, 6.9, 8.4, 8.9);
+	// The outer edge and the wrist.
+	p.bezierCurveTo(8.9, 11, 8.9, 14, 7.4, 16.8);
+	p.bezierCurveTo(6, 18.3, 3.4, 18.8, 1.6, 18);
+	// The thumb: its lower edge out to the tip, round, and back along its upper edge to the finger.
+	p.bezierCurveTo(0, 17.4, -2, 15.6, -3.7, 13.9);
+	p.quadraticCurveTo(-4.7, 12.9, -3.9, 12);
+	p.bezierCurveTo(-3.2, 11.3, -2.1, 11.4, -1.3, 12);
+	p.closePath();
+	const c = new Path2D();
+	for (const [x, y0] of [
+		[2.6, 8.6],
+		[5, 9],
+		[7.2, 9.8],
+	]) {
+		c.moveTo(x, y0);
+		c.lineTo(x, 12.4);
+	}
+	return [p, c] as const;
 }
 
 export function drawHand(g: CanvasRenderingContext2D, x: number, y: number, k: number, lift = 0) {
-	shapes ??= build();
+	if (!outline) [outline, creases] = build();
 	g.save();
 	g.translate(x, y);
+	g.rotate(-0.1);
 	g.scale(k, k);
 	g.lineJoin = 'round';
-	// Outline: every shape stroked twice as wide, then every fill on top, so only the union's edge shows.
-	g.strokeStyle = '#111';
-	g.lineWidth = 3 / k;
+	g.lineCap = 'round';
 	if (lift > 0) {
 		g.shadowColor = `rgba(0,0,0,${0.35 * lift})`;
 		g.shadowBlur = 8 * lift;
 		g.shadowOffsetY = 4 * lift;
 	}
-	for (const s of shapes) g.stroke(s);
-	g.shadowColor = 'transparent';
 	g.fillStyle = '#fff';
-	for (const s of shapes) g.fill(s);
-	// Creases between the knuckles and along the cuff.
-	g.lineWidth = 1 / k;
-	g.beginPath();
-	for (const cx of [1.45, 4.15, 6.85]) {
-		g.moveTo(cx, cx < 2 ? 8.4 : cx < 5 ? 9.2 : 10);
-		g.lineTo(cx, 12.6);
-	}
-	g.moveTo(-0.4, 18.9);
-	g.lineTo(8.4, 18.9);
-	g.stroke();
+	g.fill(outline);
+	g.shadowColor = 'transparent';
+	g.strokeStyle = '#111';
+	g.lineWidth = 1.3 / k;
+	g.stroke(outline);
+	g.strokeStyle = '#9a9a9a';
+	g.lineWidth = 1.1 / k;
+	g.stroke(creases!);
 	g.restore();
 }

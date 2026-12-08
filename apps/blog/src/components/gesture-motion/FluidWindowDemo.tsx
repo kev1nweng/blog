@@ -485,8 +485,8 @@ export default function FluidWindowDemo({ n, lang = 'zh' }: { n?: number; lang?:
 			bare
 			caption={
 				en
-					? 'A simplified recreation in WebGL2; the white dot is a scripted finger. The window is cut into 24 horizontal strips, each moved by its own springs; in every scenario, each touch only gives those springs new targets. Wallpaper: Mountain Lake Dusk by Burst, CC0, from Wikimedia Commons.'
-					: '用 WebGL2 做的简化复刻，白点是脚本模拟的手指。窗口被横着切成 24 条，每一条由自己的弹簧带动；每个情境里的每一次触摸，都只是给这些弹簧换一个目标。壁纸：Burst《Mountain Lake Dusk》，CC0，来自 Wikimedia Commons。'
+					? 'A simplified WebGL2 recreation of the system; the white dot is a scripted finger. The window is divided into 24 rows, each driven by its own springs, and every touch in every scenario only changes the targets of those springs. Wallpaper: Mountain Lake Dusk by Burst, CC0, from Wikimedia Commons.'
+					: '系统的 WebGL2 简化复刻，白点为脚本模拟的手指。窗口沿纵向划分为 24 行，每行由各自的弹簧驱动；各情境中的每一次触摸只改变这些弹簧的目标。壁纸：Burst《Mountain Lake Dusk》，CC0，来自 Wikimedia Commons。'
 			}
 		>
 			<div className="flex flex-col items-center gap-6 sm:flex-row sm:items-start sm:justify-center sm:gap-8">

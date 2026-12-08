@@ -101,8 +101,8 @@ export default function HysteresisChart({ n, lang = 'zh' }: { n?: number; lang?:
 			lang={lang}
 			caption={
 				en
-					? 'A hand slowing down while it swipes up. If it stops, the system will open the list of recent apps, so the home screen fades its icons out; if it moves on, the icons stay. Near the line, the answer flips back and forth within a few frames, and every flip fades the icons out or in: flicker. Waiting before acting hides the flips but delays every real answer by as long as you wait; using two lines (stop below one, move again above the other) removes the flips without the delay.'
-					: '一只在上滑中途减速的手。手停住，系统就会打开最近任务列表，于是桌面图标淡出；手继续走，图标留着。在那条线附近，判断几帧之内来回翻转，每翻一次图标就淡出或淡入一次，看起来就是闪。等一会儿再采用可以挡住翻转，但每一次真正的判断也都晚了同样的时间；改用两条线（低于下面一条才算停住，高于上面一条才算重新动起来），翻转消失，也没有额外的延迟。'
+					? 'A finger slowing down during a swipe up. Top: the finger’s speed and the pause threshold. Bottom: the raw decision in each frame, and the decision the home screen acts on. While the speed is near the threshold the raw decision flips repeatedly within a few frames, and every flip fades the home screen’s icons in or out. A dwell time suppresses the flips but delays every real change of state by the same amount; hysteresis with two thresholds removes the flips without adding delay.'
+					: '上滑途中减速的手指。上：手指的速度与停顿阈值；下：逐帧的原始判定，以及桌面实际采用的判定。速度位于阈值附近时，原始判定在数帧内反复翻转，每次翻转都使桌面图标淡入或淡出。驻留时间可以抑制翻转，但每一次真实的状态变化也被推迟同样的时间；采用两个阈值的滞回在消除翻转的同时不引入延迟。'
 			}
 		>
 			<div className="flex flex-col gap-5">

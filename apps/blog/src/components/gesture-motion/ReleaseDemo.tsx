@@ -241,8 +241,8 @@ export default function ReleaseDemo({ n, lang = 'zh' }: { n?: number; lang?: Lan
 			lang={lang}
 			caption={
 				en
-					? 'One scripted hand moves three blocks at once: it pushes each to the right and lets go, catches it on the way, and throws it back. The glove is the hand: small while it presses on the screen, larger while it is lifted. The faint outlines are where the block was over the last moments, so wide spacing means fast and tight spacing means slow. ① drops the catch: the animation is still playing; ② starts every animation from a standstill, so the block stalls at each release; ③ simply carries on at the speed the hand had.'
-					: '同一只脚本化的手同时操作三个方块：把它推向右边、松手，在途中抓住，再扔回左边。手套是那只手：按在屏幕上时变小，抬起时变大。方块后面淡淡的轮廓是它刚才的位置，间隔大说明快，间隔小说明慢。① 抓不住，因为动画还在播；② 每次松手都从静止重新起步，于是方块在松手处顿一下；③ 直接按手当时的速度接着走。'
+					? 'One scripted hand operates three blocks at once: it pushes each to the right and releases it, catches it on the way, and throws it back to the left. The glove stands for the hand, smaller while pressed and larger while lifted; the outlines behind a block are its earlier positions, so wider spacing means higher speed. ① ignores touches while the animation runs; ② starts from rest after every release, so the block pauses at the point of release; ③ continues at the velocity the hand had at release.'
+					: '同一只脚本化的手同时操作三个方块：向右推动并松手，在途中重新抓住，再向左抛回。手套表示手，按下时缩小，抬起时放大；方块后的轮廓是它此前的位置，间隔越大表示速度越高。① 在动画期间忽略触摸；② 每次松手后从静止起步，方块在松手处停顿；③ 以手在松手时刻的速度继续运动。'
 			}
 		>
 			<div className="flex flex-col gap-3">

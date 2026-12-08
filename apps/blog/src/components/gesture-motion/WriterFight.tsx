@@ -126,8 +126,8 @@ export default function WriterFight({ n, lang = 'zh' }: { n?: number; lang?: Lan
 			lang={lang}
 			caption={
 				en
-					? 'The home screen’s scale, with two writers and with one. Left: the home screen’s own animation shrinks it (blue), while a helper left over from the previous transition keeps setting it back near its old value (orange). Both write every frame and the screen shows whichever wrote last, so the picture flickers between the two. Right: both only say what they want, one place decides, and one spring moves the value.'
-					: '桌面的缩放，分别由两个和一个写入者控制。左：桌面自己的动画在把它缩小（蓝色），上一次过渡残留下来的一段逻辑却还在不断把它设回原来的值附近（橙色）。两者每帧都写，屏幕显示的是最后写的那个，于是画面在两个值之间来回闪。右：两者都只说明自己想要什么，由一处决定，再由一根弹簧把值带过去。'
+					? 'The scale of the home screen with two writers and with one. Left: the current animation shrinks it (blue) while logic left over from the previous transition keeps setting it back near its old value (orange); both write in every frame, the screen shows the later write, and the picture jumps between the two values. Right: both only report what they want, one place arbitrates, and a single spring drives the value.'
+					: '桌面的缩放在两个写入者与一个写入者下的取值。左：当前的动画使其缩小（蓝色），上一次过渡遗留的逻辑仍把它设回原值附近（橙色）；两者每帧都写入，屏幕显示后写入的值，画面在两个值之间跳动。右：两者只报告各自的期望，由一处仲裁，再由一根弹簧驱动该值。'
 			}
 		>
 			<canvas ref={ref} className="h-80 w-full" />

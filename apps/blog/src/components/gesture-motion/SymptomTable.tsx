@@ -4,28 +4,28 @@ import { noWidow } from '@/lib/no-widow';
 
 /** Sections of the post, by heading id (the ids Astro derives from each language's headings). */
 const SECTIONS = {
-	down: { zh: ['按下', '按下的那一刻'], en: ['Touch-down', 'the-moment-of-touch-down'] },
-	drag: { zh: ['拖动', '拖动时猜手要去哪'], en: ['Dragging', 'while-dragging-guessing-where-the-hand-is-going'] },
-	release: { zh: ['松手', '松手接住手的速度'], en: ['Letting go', 'letting-go-catching-the-speed-of-the-hand'] },
-	flight: { zh: ['飞行中', '飞行中一个值只听一个人的'], en: ['In flight', 'in-flight-one-owner-per-value'] },
-	interrupt: { zh: ['中途改主意', '中途改主意打断不是重来'], en: ['Changing its mind', 'changing-its-mind-an-interruption-is-not-a-restart'] },
-	many: { zh: ['几件事同时发生', '几件事同时发生'], en: ['Several at once', 'several-things-at-once'] },
-	frame: { zh: ['最后一步', '最后一步同一帧上屏'], en: ['The last step', 'the-last-step-reaching-the-screen-in-the-same-frame'] },
+	down: { zh: ['触摸按下', '触摸按下过渡的建立'], en: ['Touch-down', 'touch-down-setting-up-the-transition'] },
+	drag: { zh: ['拖动', '拖动终点的在线判定'], en: ['Dragging', 'dragging-deciding-the-end-target-online'] },
+	release: { zh: ['松手', '松手速度的连续'], en: ['Release', 'release-continuity-of-velocity'] },
+	flight: { zh: ['飞行', '飞行属性的单一写入者'], en: ['Flight', 'flight-a-single-writer-per-property'] },
+	interrupt: { zh: ['打断', '打断图层之间的交接'], en: ['Interruption', 'interruption-hand-over-between-layers'] },
+	many: { zh: ['并行', '并行以记录替代全局阶段'], en: ['Concurrency', 'concurrency-records-in-place-of-a-global-phase'] },
+	frame: { zh: ['上屏', '上屏提交的原子性'], en: ['Presentation', 'presentation-atomic-commits'] },
 } as const;
 type Section = keyof typeof SECTIONS;
 
 const ROWS: { zh: [string, string]; en: [string, string]; at: Section }[] = [
-	{ at: 'down', zh: ['刚开始滑动时有点“粘”', '手指按下的那一刻，主线程在做耗时的工作'], en: ['The first moment of a swipe feels sticky', 'The main thread is busy with slow work just as the finger lands'] },
-	{ at: 'drag', zh: ['滑到一半，桌面图标闪烁', '“要去哪”的判断在临界线附近来回翻转'], en: ['Halfway up, the home screen icons flicker', 'The guess about where the gesture is going flips back and forth near a threshold'] },
-	{ at: 'release', zh: ['松手的一瞬间，窗口顿一下', '松手后的动画从零速度起步，或第一帧还画在起点'], en: ['The window stalls for an instant at release', 'The animation after release starts from zero speed, or its first frame is drawn at the start'] },
-	{ at: 'release', zh: ['动画播放时，再碰它没反应', '动画期间不接收触摸'], en: ['Touching an animation while it plays does nothing', 'Touches are ignored while an animation runs'] },
-	{ at: 'flight', zh: ['画面在两个状态之间来回抖', '两段逻辑每帧都在写同一个值'], en: ['The picture twitches between two states', 'Two pieces of logic write the same value every frame'] },
-	{ at: 'flight', zh: ['卡了一下之后，窗口一步跳出很远', '动画按真实时间计算位置，卡顿后一次补齐'], en: ['After a hitch, the window leaps forward', 'The animation computes its position from the real clock and catches up in one step'] },
-	{ at: 'interrupt', zh: ['打断之后，窗口先停住再匀速走', '新动画没有接上旧动画的速度'], en: ['After an interruption, the window stops, then moves at a constant speed', 'The new animation did not take over the old one’s speed'] },
-	{ at: 'interrupt', zh: ['图标在不该出现的时候出现了', '被打断流程的“结束”通知来晚，改写了新流程的状态'], en: ['An icon appears when it should not', 'A late “finished” notice from the interrupted flow overwrites the new one’s state'] },
-	{ at: 'interrupt', zh: ['某个应用此后每次打开都缺一块', '留在别人图层上的设置没有被清掉'], en: ['One app is missing a piece every time it opens from then on', 'A setting left on someone else’s layer was never cleared'] },
-	{ at: 'many', zh: ['窗口落在图标旁边，或停下来等图标', '去追一个自己也在动的目标'], en: ['The window lands slightly off its icon, or waits for it', 'It chases a target that is itself moving'] },
-	{ at: 'frame', zh: ['闪一帧黑、缺一帧图标，或模糊突然变清晰', '本该同时出现的两个变化，分在了两批提交里'], en: ['A frame of black, a missing icon, or the blur turning sharp for one frame', 'Two changes that belong together reach the screen in different batches'] },
+	{ at: 'down', zh: ['手势开始时窗口滞后于手指', '触摸按下时主线程被同步调用、资源读取或解码阻塞'], en: ['The window lags behind the finger as a gesture starts', 'Synchronous calls, resource reads or decoding block the main thread at touch-down'] },
+	{ at: 'drag', zh: ['拖动途中桌面图标反复淡入淡出', '对终点的判定在阈值附近反复翻转'], en: ['Home screen icons fade in and out repeatedly during a drag', 'The decision about the end target flips repeatedly near its threshold'] },
+	{ at: 'release', zh: ['松手后窗口停顿一帧或突然变速', '松手后的动画不继承手指的速度，或第一帧重绘起始值'], en: ['The window pauses for a frame or changes speed abruptly at release', 'The animation after release does not inherit the finger’s velocity, or its first frame redraws the start value'] },
+	{ at: 'release', zh: ['动画进行中触摸没有响应', '动画期间输入被忽略'], en: ['Touches get no response while an animation runs', 'Input is ignored for the duration of the animation'] },
+	{ at: 'flight', zh: ['画面在两个取值之间跳动', '两个写入者在每一帧写入同一属性'], en: ['The picture jumps between two values', 'Two writers write the same property in every frame'] },
+	{ at: 'flight', zh: ['停顿之后窗口一步跳出很远', '动画按真实时间求值，停顿期间的位移在一帧内补齐'], en: ['After a stall the window jumps a long way in one step', 'The animation is evaluated at real time and makes up the stall’s displacement in one frame'] },
+	{ at: 'interrupt', zh: ['打断之后窗口先停住，再匀速移动', '新的控制方没有继承旧控制方的速度'], en: ['After an interruption the window stops, then moves at constant speed', 'The new controller does not inherit the old one’s velocity'] },
+	{ at: 'interrupt', zh: ['图标在应用飞行期间出现在桌面上', '被打断流程的结束通知晚于新流程的开始，改写了后者的状态'], en: ['An icon appears on the home screen while its app is in flight', 'The completion notice of the interrupted flow arrives after the new flow has started and overwrites its state'] },
+	{ at: 'interrupt', zh: ['某个应用此后每次打开都被裁去一部分', '写入其他所有者图层的属性没有被清除'], en: ['One app is cropped on every later open', 'A property written to another owner’s layer was never cleared'] },
+	{ at: 'many', zh: ['窗口落在图标旁边，或在落地前等待图标', '飞行的目标是一个自身也在运动的对象'], en: ['The window lands beside its icon, or waits for it before landing', 'The flight’s target is an object that is itself in motion'] },
+	{ at: 'frame', zh: ['一帧黑屏、图标缺失一帧，或模糊在一帧内恢复清晰', '应当同时出现的两个变化分属两次提交'], en: ['A frame of black, an icon missing for one frame, or a blur turning sharp within one frame', 'Two changes that should appear together belong to two commits'] },
 ];
 
 /** A symptom-first index of the post: what you see, its usual cause, and the section about it. */
@@ -36,9 +36,9 @@ export default function SymptomTable({ lang = 'zh' }: { lang?: Lang }) {
 			<Table>
 				<TableHeader>
 					<TableRow>
-						<TableHead>{en ? 'What you see' : '你看到的'}</TableHead>
-						<TableHead>{en ? 'Usual cause' : '通常的原因'}</TableHead>
-						<TableHead>{en ? 'Section' : '见'}</TableHead>
+						<TableHead>{en ? 'Symptom' : '现象'}</TableHead>
+						<TableHead>{en ? 'Common cause' : '常见成因'}</TableHead>
+						<TableHead>{en ? 'Section' : '章节'}</TableHead>
 					</TableRow>
 				</TableHeader>
 				<TableBody>

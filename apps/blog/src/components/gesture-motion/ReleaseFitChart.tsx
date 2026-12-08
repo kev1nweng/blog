@@ -32,8 +32,8 @@ export default function ReleaseFitChart({ n, lang = 'zh' }: { n?: number; lang?:
 			lang={lang}
 			caption={
 				en
-					? 'How far each motion has got, over time. Let go of the window with the hand at rest and the spring is almost the designer’s curve: both are 95% there at about 0.2 s. Drag the slider to let go with a moving hand: the curve cannot change, while the spring leaves at the hand’s speed and still settles in about the same time.'
-					: '两种运动随时间走完的比例。手停住再松开时，弹簧几乎就是设计稿的曲线：两者都在约 0.2 秒走完 95%。拖动滑块，让手在运动中松开：曲线不会变，弹簧则以手的速度出发，收尾的时间仍然差不多。'
+					? 'Fraction of the distance covered over time. Released from rest, the spring nearly coincides with easeOutExpo, and both reach 95% at about 216 ms. With a non-zero release rate easeOutExpo is unchanged, while the spring starts at that rate; as long as the rate does not exceed the curve’s own initial rate, the time to 95% stays the same.'
+					: '已完成的位移比例随时间的变化。静止松手时，弹簧与 easeOutExpo 几乎重合，两者都在约 216 ms 到达 95%。松手速率不为零时，easeOutExpo 不变，弹簧则以该速率出发；只要速率不超过曲线自身的初速率，到达 95% 的时刻保持不变。'
 			}
 		>
 			<div className="flex flex-col gap-5">

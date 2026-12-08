@@ -34,8 +34,8 @@ export default function CommitTimeline({ n, lang = 'zh' }: { n?: number; lang?: 
 			lang={lang}
 			caption={
 				en
-					? 'The end of a flight back home. The icon that flew (orange) is a separate layer, so hiding it takes effect in the very next frame; the real icon on the home screen (blue) is drawn by the home screen app, and what it draws reaches the screen one frame later. The swap is decided in frame 3. Pick a strategy and look at the bottom row.'
-					: '飞回桌面的最后一刻。飞行的图标（橙色）是一个单独的图层，藏起它下一帧就生效；桌面上的真图标（蓝色）由桌面应用自己画，画好的内容要再晚一帧才到屏幕上。交接在第 3 帧决定。选一种做法，看最下面一行。'
+					? 'The last frames of a window landing on its icon. The flying icon (orange) is a separate layer, and the transaction that hides it takes effect in the next frame; the real icon on the home screen (blue) is drawn by the launcher, and what it draws reaches the screen one frame later still. The hand-over is decided in frame 3. The bottom row shows how the three strategies differ.'
+					: '窗口落回图标的最后几帧。飞行中的图标（橙色）是独立的图层，隐藏它的事务在下一帧生效；桌面上的真实图标（蓝色）由桌面应用绘制，绘制的内容再晚一帧到达屏幕。交接在第 3 帧决定，三种做法的差别见最下面一行。'
 			}
 		>
 			<div className="flex flex-col gap-4">

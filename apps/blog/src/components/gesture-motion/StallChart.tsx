@@ -44,8 +44,8 @@ export default function StallChart({ n, lang = 'zh' }: { n?: number; lang?: Lang
 			lang={lang}
 			caption={
 				en
-					? `The position of a window flying 1000 px, one dot per frame at 120 frames a second, while the device freezes once (shaded). An animation that asks the real clock where it should be makes up for the freeze in one go: the next frame jumps ${jump} px. One that keeps its own clock and lets it advance at most 2.5 frames per frame just pauses, and arrives a moment later.`
-					: `一个窗口飞行 1000px 时的位置，每秒 120 帧、每帧一个点，中间设备卡住一次（阴影）。按真实时间算“现在该在哪”的动画，会在卡顿后一次补齐：下一帧一步跳 ${jump}px。用自己的时钟、每帧最多前进 2.5 帧的动画，只是停一下，然后整体晚一点到达。`
+					? `Position of a window during a 1000 px flight, sampled at 120 Hz, with one stall of the main thread (shaded). Evaluated at real time, the animation makes up the whole displacement of the stall in the next frame, a jump of ${jump} px. On a motion clock that advances at most 2.5 frame intervals per frame, the stall appears as a pause and the animation arrives later by the time withheld.`
+					: `窗口在一次 1000 px 的飞行中的位置，以 120 Hz 采样，其间主线程停顿一次（阴影）。按真实时间求值的动画在停顿后的一帧补齐全部位移，跳跃 ${jump} px。运动时钟每帧至多前进 2.5 个帧间隔时，停顿表现为一次暂停，动画整体推迟被扣下的时间。`
 			}
 		>
 			<div className="flex flex-col gap-5">

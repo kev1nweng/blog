@@ -277,6 +277,13 @@
   text-wrap: balance;
 }
 
+/* Reference lists are set ragged-right: names, years and URLs have too few break points to justify
+   on a phone, where the gaps between words opened wide. */
+.prose :where(#references, #参考文献) + ol li {
+  text-align: start;
+  hyphens: manual;
+}
+
 /* Chart series for the lens-blur post: amber is the disc, blue the Gaussian / Kawase reference (CVD-validated per theme). */
 :root {
   --series-disc: #d97706;

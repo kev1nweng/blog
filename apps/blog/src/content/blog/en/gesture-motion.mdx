@@ -1,6 +1,6 @@
 ---
 title: "Interruptible Gestures: Building a Coherent, Concurrent Animation System for a Mobile OS"
-description: "Gesture-driven system animation has to satisfy three things at once: every property has exactly one value at any moment, any frame can be interrupted, and several transitions can run at the same time. This article looks back on a two-week experiment that rewrote swipe-home, app launch and recents on an Android launcher into iOS-style fluid motion, and distils the twenty classes of problems met along the way into seven general practices: physics instead of durations, one writer per property, orthogonal state regions, one clamped motion clock, interruption as a handover, transactional commits across processes, and measuring with the compositor's output as ground truth."
+description: "Gesture-driven system animation has to satisfy three things at once: every property has exactly one value at any moment, any frame can be interrupted, and several transitions can run at the same time. Starting from the flicker, dropped frames and unresponsive moments common in Android gesture animation, this article sorts such problems into twenty classes and distils seven general practices: physics instead of durations, one writer per property, orthogonal state regions, one clamped motion clock, interruption as a handover, transactional commits across processes, and measuring with the compositor's output as ground truth."
 pubDate: 2026-12-08
 tags: [Interaction, Animation, Android, Systems design]
 ---
@@ -13,7 +13,6 @@ import HysteresisChart from '@/components/gesture-motion/HysteresisChart';
 import StallChart from '@/components/gesture-motion/StallChart';
 import CommitTimeline from '@/components/gesture-motion/CommitTimeline';
 import Mermaid from '@/components/gesture-motion/Mermaid';
-import Timeline from '@/components/gesture-motion/Timeline';
 import ProblemCatalog from '@/components/gesture-motion/ProblemCatalog';
 
 On a phone, "go to the home screen" stopped being a button long ago and became a gesture: the finger pushes up from the bottom edge, the app's window shrinks with the hand, and on release it flies back to its icon on the home screen. For this to feel natural, the system has to achieve three things at once:
@@ -22,7 +21,7 @@ On a phone, "go to the home screen" stopped being a button long ago and became a
 - **Interruptible**: at any frame of an animation, the finger can grab it again, turn it around, or start a new gesture, and the picture neither jumps nor pauses.
 - **Concurrent**: one app is still landing on its icon while another is already opening; a gesture starts while the previous launch animation has not finished. Several transitions run at the same time without stepping on each other.
 
-Any one of these is easy on its own; the hard part is having all three hold together. This article looks back on a rewrite we did on an Android phone: an Xposed module that takes over the launcher's gesture and window animations, aiming for the "fluid" feel of iOS 26/27. Over two weeks we first wrote a large number of patches, then stopped, audited them, and rewrote everything as a single "transition director". Below, the problems we met are restated in a form that generalises to any mobile system, together with the practices that survived.
+Any one of these is easy on its own; the hard part is having all three hold together. Taking an Android launcher's swipe home, app launch and recents as the example, and aiming for the "fluid" feel of iOS 26/27, this article restates the common problems in a form that generalises to any mobile system, and gives a set of practices under which all three hold.
 
 First, the result. Below is a simplified WebGL replica in which a scripted finger plays through several typical situations: a slow swipe home, a fast flick up, dragging halfway and putting it back, a tap mid-flight that turns it around, a swipe right after a tap to open, and opening one window while another is still landing.
 
@@ -30,13 +29,19 @@ First, the result. Below is a simplified WebGL replica in which a scripted finge
 
 All situations share one set of rules: each of the window's 24 rows is a set of critically damped springs, and every touch only gives these springs a new target. The sections that follow explain, one by one, why it is designed this way.
 
-## Looking back: from patches to a rewrite
+## Why gesture animation is always "a little off"
 
-The experimental platform is a phone running Android 17 whose system launcher is a vendor fork of AOSP Launcher3. We cannot change its source, only hook its methods at runtime, which in turn forced us to see very clearly "who wrote what, and when". The process went roughly as follows:
+Anyone who has used a few Android phones has probably seen these: a window lands on its icon after a swipe home and the icon blinks; one gesture in a quick series "does nothing"; the window stalls for an instant at release, then slides away at a constant speed; the background blur turns sharp for a single frame; touching an animation mid-way makes the picture jump back to some intermediate state. Each lasts only a frame or two, but together they make up the overall impression of "not following the finger" or "not quite smooth".
 
-<Timeline n={2} lang="en" />
+These problems rarely come from one specific bug. They come from how system animation is usually built:
 
-The first half is itself the first lesson: **each patch fixed the flaw it targeted, but the patches all assumed the others did not exist**. On day 9, an audit traced every patch to one of eight root causes: several writers for the same property, two drawers for the same icon, chasing a moving target, several deformation models unaware of each other, geometric progress used in place of time, no authoritative kinematic state, multiple clocks, and two commit paths. The seven sections that follow are, in essence, the solutions to these eight root causes.
+- **Features stacked one by one**: opening an app, going home, recents, background blur and home screen scale are each added by a different module, often by a different team, each with its own animator. Each is correct on its own, and each assumes the others do not exist.
+- **Durations as the unit**: "300ms on such-and-such a curve" goes from the design spec straight into code. The animation knows only its start and end, not the speed of the finger at that moment, and an interruption can only be "cancel, then start over".
+- **Scattered state**: the same property (say, the home screen's scale) may be written at once by a state animation, by logic that follows the wallpaper, and by a transition; whoever writes last is what appears on screen.
+- **Several processes**: the window belongs to the window manager, the view tree to the launcher process, and the final picture is assembled by the compositor. A change that "must appear in the same frame" can land in two frames as soon as it is split across two transactions.
+- **Flow driven by callbacks**: "do X when the animation ends" or "restore the icon once the transition finishes" is fine without interruptions; once one happens, a late callback rewrites state inside the new flow.
+
+Traced to the bottom, these symptoms come down to eight root causes: several writers for the same property, two drawers for the same object, chasing a moving target, several deformation models unaware of each other, geometric progress used in place of time, no authoritative kinematic state (position and velocity), multiple clocks, and two commit paths. Patching symptoms one at a time usually just moves the problem elsewhere; the seven sections that follow are the practices aimed at these eight root causes.
 
 ## One gesture touches several processes
 
@@ -44,7 +49,7 @@ Before discussing specific practices, it is worth seeing clearly what actually h
 
 <Mermaid
 	client:visible
-	n={3}
+	n={2}
 	lang="en"
 	caption="The processes and transactions involved in one swipe home (simplified). The launcher process owns only its own view tree and a 'leash' layer that stands for the window; the window itself, and the start and end of the window animation, are committed in transactions by the window manager in another process; the final picture is composited by the compositor once per vsync. Any change that 'must appear in the same frame' can land in two frames as soon as it is split across two transactions."
 	chart={`
@@ -82,7 +87,7 @@ The first version turned every transition into a 500ms easeOutExpo. This is the 
 
 **Duration curves cannot be interrupted.** If an animation is described by "start, end, duration", an interruption leaves only two choices: wait for it to finish (many systems simply drop new gestures during an animation), or start a new curve from the current position, which keeps position continuous but resets velocity to zero. The figure below compares three approaches with the same scripted hand:
 
-<ReleaseDemo client:idle n={4} lang="en" />
+<ReleaseDemo client:idle n={3} lang="en" />
 
 Apple talked about this publicly as early as 2014<sup>1</sup>: since iOS 8, UIKit animations are "additive", meaning the displayed value is the model value plus a series of decaying offsets, so both position and velocity are continuous when the motion turns around, whereas "begin from current state" only preserves position. Two years later `UIViewPropertyAnimator`<sup>2</sup> made "pausable, scrubbable, reversible" a public API. The 2018 talk "Designing Fluid Interfaces"<sup>3</sup> stated the principle even more plainly: a gesture must be able to change direction at any moment, and there must be no timers between input and response.
 
@@ -111,7 +116,7 @@ $$
 
 matches easeOutExpo on some metric. Which metric is chosen decides the feel:
 
-<ReleaseFitChart client:idle n={5} lang="en" />
+<ReleaseFitChart client:idle n={4} lang="en" />
 
 We tried three. Matching the "total lag" (equal $$\int r\,dt$$, giving $$\omega \approx 2\lambda$$) felt short and abrupt; matching "convergence" ($$2^{-10}$$ left at 500ms, giving $$\omega\approx 1.34\lambda$$) was clearly too slow. What stayed was **matching the 95% time**: easeOutExpo reaches 95% at $$T_{95} = \ln 20/\lambda \approx 216\,\text{ms}$$; solve for $$\omega$$ such that
 
@@ -123,9 +128,9 @@ which Newton's method solves in a few steps. Released from rest, $$\omega \appro
 
 ## Principle 2: Exactly one writer per property
 
-The hardest flaw to track down during the patching phase was "the home screen twitches during a slow swipe up". It turned out that the home screen's scale had three writers at once: the system's state animation, a "follower" that tracked the wallpaper zoom, and our own transition. A follower left over from the previous trip home had not exited, and it and the new gesture's state animation wrote the same property one after the other within the same frame. Whoever wrote last was what appeared on screen, and the order of the callbacks could differ every frame.
+A typical flaw that is hard to track down is "the home screen twitches during a slow swipe up". It turned out that the home screen's scale had three writers at once: the system's state animation, a "follower" that tracked the wallpaper zoom, and our own transition. A follower left over from the previous trip home had not exited, and it and the new gesture's state animation wrote the same property one after the other within the same frame. Whoever wrote last was what appeared on screen, and the order of the callbacks could differ every frame.
 
-<WriterFight client:idle n={6} lang="en" />
+<WriterFight client:idle n={5} lang="en" />
 
 The fix is not to let one side "win", but to **give writes a single exit**: each visual property corresponds to a channel, which holds the value, the velocity and the current dynamics, and only one presenter may write it to the screen; every other participant submits only an **intent**. A channel exposes only three verbs:
 
@@ -137,7 +142,7 @@ Jetpack Compose's `Animatable` / `MutatorMutex`<sup>13</sup>, HyperOS's `animTo`
 
 <Mermaid
 	client:visible
-	n={7}
+	n={6}
 	lang="en"
 	caption="From intent to pixels. Three orthogonal regions (host state, gesture, 0..N transition records) are combined into one 'home demand' by taking the first matching rule from top to bottom; the demand then looks up the target table to get each channel's target and dynamics; channels are evaluated every frame and written to views or layer transactions by the single presenter. The system's own writes are stopped by a guard and recorded in a 'host truth' ledger, and the truth is restored first when control is handed back."
 	chart={`
@@ -165,7 +170,7 @@ A common way to write this is to give the whole transition one "phase" enum: `ID
 
 <Mermaid
 	client:visible
-	n={8}
+	n={7}
 	lang="en"
 	caption="States of the gesture region (simplified). 'Lifted, end target unknown' is a state of its own: lifting the finger and the system announcing the end target are two events, and in between the verdict from the drag is kept. Phases advance only on events, never on timers or 'animation ended' callbacks; timeouts serve only as watchdogs."
 	chart={`
@@ -185,7 +190,7 @@ stateDiagram-v2
 
 During a drag, the system computes the end target only once, at the release, yet the launcher needs to know **in real time** "where the hand wants to go now": when the verdict is home, the icons stay in the blurred background; when it is recents, the icons fade out and the cards come in. This is where we hit the second big pitfall: when the hand slows down near the threshold, the verdict flips back and forth within a few frames, and each flip fades the icons and switches the blur method, which looks like flicker.
 
-<HysteresisChart client:idle n={9} lang="en" />
+<HysteresisChart client:idle n={8} lang="en" />
 
 The first fix was "a verdict takes effect only after it has held for 150ms". It did remove the flicker, but at the cost of delaying every genuine verdict by 150ms. A better approach is to put the hysteresis **on the input side**: use different thresholds for entering and leaving. We later found that the system's own pause detector is already designed this way (a pause counts only after two consecutive readings below the slow threshold), so the core rule was changed to take its result directly. iOS does something similar: the pause is detected from the finger's deceleration, and the end target is decided by the position projected from momentum<sup>3</sup>. Another empirical number: for the icons' fade-out after the verdict changes, 100ms looks cut off with a knife, 350ms drags, and a 250ms smoothstep is just right.
 
@@ -195,7 +200,7 @@ All channels must share **one** motion clock: time is read once per frame, and e
 
 The second problem is stutter. When closed-form curves are evaluated in real time, a stutter turns into a **jump**: at the start of one gesture we measured a stall of about 60ms, and in the next frame the window jumped 540px in one step.
 
-<StallChart client:idle n={10} lang="en" />
+<StallChart client:idle n={9} lang="en" />
 
 The approach is the same idea as the "fixed timestep" of game engines<sup>9</sup>: the motion clock advances by $$\min(\Delta t_\text{real},\ 2.5\,\Delta t_\text{frame})$$ each frame, the withheld time is recorded as a debt, and only when the debt exceeds 100ms is it caught up at once and logged. A stutter then shows as a pause: all channels stop together and move on together, and their relative positions stay unchanged.
 
@@ -207,7 +212,7 @@ The situation that best tests whether a system is "interruptible" is **swiping u
 
 <Mermaid
 	client:visible
-	n={11}
+	n={10}
 	lang="en"
 	caption="An interrupted launch: one window, three layers, two processes. The cancel always arrives 3–14ms before the gesture's start transaction (without exception in 50 measurements); in between, the window is on its own surface, and if nobody draws the launch's last appearance there, it shows for one frame as a square, opaque, undeformed rectangle."
 	chart={`
@@ -238,7 +243,7 @@ This section has four lessons that generalise:
 
 <Mermaid
 	client:visible
-	n={12}
+	n={11}
 	lang="en"
 	caption="A late callback. The interrupted launch waits for the compositor to commit before finishing its floating icon, and when it finishes it makes the original icon on the home screen visible again, but by then the gesture has already hidden that icon (while the app is 'in the air', its icon should not appear on the home screen). The fix is to invert others' 'show' writes while the gesture holds the icon, and have the gesture restore it itself when it ends."
 	chart={`
@@ -263,9 +268,9 @@ The more general form: every asynchronous continuation carries a generation numb
 
 ## Principle 6: Across processes, commit by transaction
 
-As Figure 3 showed, one frame on screen is assembled from several sources. This produced the most numerous class of flaws in the experiment: **one-frame flaws**, such as a frame of black screen, a frame with a missing icon, a frame in which the blur suddenly turns sharp. Almost all of them come down to "two changes that should appear together ended up in two transactions, and therefore in two frames".
+As Figure 2 showed, one frame on screen is assembled from several sources. This produced the most numerous class of flaws: **one-frame flaws**, such as a frame of black screen, a frame with a missing icon, a frame in which the blur suddenly turns sharp. Almost all of them come down to "two changes that should appear together ended up in two transactions, and therefore in two frames".
 
-<CommitTimeline client:idle n={13} lang="en" />
+<CommitTimeline client:idle n={12} lang="en" />
 
 Instances we met include: the flying icon's layer was hidden immediately while the real icon in the launcher's view tree reached the screen only in the next frame, so about one close in five lost the icon for a frame; a new blur layer was first created as a root of the display and then attached under the launcher window, and the attaching transaction was held back one frame by Shell's sync barrier, so the whole screen went black for a frame; the same layer mixed the "commit with the frame" and "commit immediately" paths, and 10 out of 180 frames came out of order. The rules come down to three:
 
@@ -294,11 +299,11 @@ where $$v$$ is the row's vertical position, $$g$$ indicates which side of the wi
 
 ## Measurement: the compositor's output as ground truth
 
-In this experiment, the most valuable investment was not any animation rule but the measurement tools. What an app "thinks" it has drawn and what is actually on screen are two different things; a one-frame flaw is usually completely invisible in the logs.
+In practice, the most valuable investment was not any animation rule but the measurement tools. What an app "thinks" it has drawn and what is actually on screen are two different things; a one-frame flaw is usually completely invisible in the logs.
 
 <Mermaid
 	client:visible
-	n={14}
+	n={13}
 	lang="en"
 	caption="The verification workflow. Touch replay writes directly to the input device (the system's built-in simulated input has an unstable delay of several hundred milliseconds and too few samples, so the velocities computed from it are wrong); compositor captures run at about 115 frames per second and are aligned frame by frame with trace timestamps; new rules first run in shadow mode, observing only and driving nothing, and take over only after they are confirmed to agree with the native verdicts."
 	chart={`
@@ -341,7 +346,7 @@ Research on touch latency shows that with direct touch, people can perceive late
 
 ## Appendix: twenty kinds of problems
 
-The body is organised by principle. Here the flaws we met are grouped by kind instead, each with the general principle, the instance we hit, and the practice we kept.
+The body is organised by principle. Here common flaws are grouped by kind instead, each with the general principle, the instance we hit, and the practice we kept.
 
 <ProblemCatalog client:visible lang="en" />
 

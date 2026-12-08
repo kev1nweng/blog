@@ -16,6 +16,7 @@ import StallChart from '@/components/gesture-motion/StallChart';
 import CommitTimeline from '@/components/gesture-motion/CommitTimeline';
 import Mermaid from '@/components/gesture-motion/Mermaid';
 import SymptomTable from '@/components/gesture-motion/SymptomTable';
+import References from '@/components/References.astro';
 
 In a mobile operating system with gesture navigation, returning to the home screen is a process that the finger controls continuously. The finger swipes up from the bottom edge and the window of the foreground app shrinks with it; on release, the window flies back to its icon on the home screen; if the finger pauses on the way, the system enters the list of recent apps instead; and if the user changes their mind just after opening an app, the same gesture pushes the half-opened window back. Apple calls this kind of interaction a fluid interface<sup>1</sup>. What it requires of the animation system can be stated as three properties:
 
@@ -397,7 +398,7 @@ None of these practices is new. Most of the work in the implementation lies in m
 
 ---
 
-### References
+<References>
 
 1.  Karunamuni, C., de Vries, N., & Alonso, M. (2018). Designing fluid interfaces. *WWDC 2018*, Session 803. https://developer.apple.com/videos/play/wwdc2018/803/
 2.  Ng, A., Lepinski, J., Wigdor, D., Sanders, S., & Dietz, P. (2012). Designing for low-latency direct-touch input. *Proc. UIST '12*, 453–464. https://doi.org/10.1145/2380116.2380174
@@ -412,5 +413,7 @@ None of these practices is new. Most of the work in the implementation lies in m
 11. Bollo, D. (2018). Inertialization: High-performance animation transitions in *Gears of War*. *Game Developers Conference*. https://www.gdcvault.com/play/1025331/
 12. Harel, D. (1987). Statecharts: A visual formalism for complex systems. *Science of Computer Programming*, 8(3), 231–274. https://doi.org/10.1016/0167-6423(87)90035-9
 13. Perfetto. FrameTimeline. https://perfetto.dev/docs/data-sources/frametimeline
+
+</References>
 
 This research was done in collaboration with Claude.

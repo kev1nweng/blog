@@ -3,6 +3,7 @@ import { ArrowLeftIcon, ArrowRightIcon, ArrowUpIcon, TableOfContentsIcon, XIcon 
 import { getImage, Image } from 'astro:assets';
 import { render } from 'astro:content';
 import Outline from '@/components/Outline.astro';
+import { hasReferences, referencesHeading } from '@/lib/references';
 import { badgeVariants } from '@/components/ui/badge';
 import { buttonVariants } from '@/components/ui/button';
 import { Separator } from '@/components/ui/separator';
@@ -22,6 +23,8 @@ const locale = postLocale(post);
 const text = t(locale);
 const { Content, headings } = await render(post);
 const toc = headings.filter((h) => h.depth === 2 || h.depth === 3);
+// The reference list's heading comes from its component, which Astro's `headings` does not see.
+if (hasReferences(post.body)) toc.push({ depth: 3, ...referencesHeading[locale] });
 // With an outline the body shares the row with it; without one it takes the full content width.
 const hasToc = toc.length > 1;
 // Outline sections: each H2 with the H3s under it (H3s before any H2 form a section without a heading).

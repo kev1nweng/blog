@@ -14,6 +14,7 @@ import SamplingPattern from '@/components/lens-blur/SamplingPattern';
 import EncodingPitfall from '@/components/lens-blur/EncodingPitfall';
 import PerfChart from '@/components/lens-blur/PerfChart';
 import { CaTable, SfBenchTable, SfPipeline } from '@/components/lens-blur/Tables';
+import References from '@/components/References.astro';
 
 The "frosted glass" material of mobile operating systems is almost always built on the same family of algorithms. Android's window compositor, SurfaceFlinger, uses a variant of Dual Kawase blur by default (`KawaseBlurDualFilterV2`): the image is first reduced to a low resolution, a small kernel with only a handful of taps is applied repeatedly, and the result is then upsampled level by level. It is extremely cheap, but the output has an instantly recognisable "milky" look: highlights are flattened, edges have no shape, and the whole picture appears to sit behind a layer of fog.
 
@@ -679,7 +680,7 @@ half4 main(float2 xy) {
 
 ---
 
-### References
+<References>
 
 1.  Potmesil, M., & Chakravarty, I. (1981). A lens and aperture camera model for synthetic image generation. *Computer Graphics (Proc. SIGGRAPH '81)*, 15(3), 297–305.
 2.  Kawase, M. (2003). Frame buffer postprocessing effects in DOUBLE-S.T.E.A.L (Wreckless). *Game Developers Conference*.
@@ -690,5 +691,7 @@ half4 main(float2 xy) {
 7.  Garcia, K. (2017). Circular separable convolution depth of field. *ACM SIGGRAPH 2017 Talks*.
 8.  McIntosh, L., Riecke, B. E., & DiPaola, S. (2012). Efficiently simulating the bokeh of polygonal apertures in a post-process depth of field shader. *Computer Graphics Forum*, 31(6), 1810–1822.
 9.  Wadhwa, N., Garg, R., Jacobs, D. E., Feldman, B. E., Kanazawa, N., Carroll, R., Movshovitz-Attias, Y., Barron, J. T., Pritch, Y., & Levoy, M. (2018). Synthetic depth-of-field with a single-camera mobile phone. *ACM Transactions on Graphics*, 37(4), Article 64.
+
+</References>
 
 This research was done in collaboration with Claude.

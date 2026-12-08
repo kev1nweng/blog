@@ -16,6 +16,7 @@ import StallChart from '@/components/gesture-motion/StallChart';
 import CommitTimeline from '@/components/gesture-motion/CommitTimeline';
 import Mermaid from '@/components/gesture-motion/Mermaid';
 import SymptomTable from '@/components/gesture-motion/SymptomTable';
+import References from '@/components/References.astro';
 
 在采用手势导航的移动操作系统中，回到桌面是一段由手指连续控制的过程。手指自屏幕底边上滑，前台应用的窗口随之缩小；松手后，窗口飞回桌面上对应的图标；手指若在中途停住，系统转入最近任务；应用刚被点开时用户改变主意，同一个手势又可以把尚未展开的窗口推回去。Apple 把这类交互称为流体界面（fluid interfaces）<sup>1</sup>。它对动画系统的要求可以归纳为三条性质：
 
@@ -392,7 +393,7 @@ flowchart TB
 
 ---
 
-### 参考文献
+<References>
 
 1.  Karunamuni, C., de Vries, N., & Alonso, M. (2018). Designing fluid interfaces. *WWDC 2018*, Session 803. https://developer.apple.com/videos/play/wwdc2018/803/
 2.  Ng, A., Lepinski, J., Wigdor, D., Sanders, S., & Dietz, P. (2012). Designing for low-latency direct-touch input. *Proc. UIST '12*, 453–464. https://doi.org/10.1145/2380116.2380174
@@ -407,5 +408,7 @@ flowchart TB
 11. Bollo, D. (2018). Inertialization: High-performance animation transitions in *Gears of War*. *Game Developers Conference*. https://www.gdcvault.com/play/1025331/
 12. Harel, D. (1987). Statecharts: A visual formalism for complex systems. *Science of Computer Programming*, 8(3), 231–274. https://doi.org/10.1016/0167-6423(87)90035-9
 13. Perfetto. FrameTimeline. https://perfetto.dev/docs/data-sources/frametimeline
+
+</References>
 
 此研究和 Claude 协作完成。

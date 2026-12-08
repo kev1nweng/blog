@@ -6,6 +6,8 @@ tags: [AI, 神经科学]
 cover: ../../../assets/posts/brain-moe/cover.jpg
 ---
 
+import References from '@/components/References.astro';
+
 “智能"的模糊性往往掩盖了其底层的计算实质。若将生物进化剥离其浪漫化叙事，仅从信息处理与能量约束的视角审视，哺乳动物大脑呈现出的架构特征与现代稀疏混合专家模型（Sparse Mixture-of-Experts, MoE）高度同构。当前的 LLM 并非在"创造"智能范式，而是在用高能耗的数字暴力拟合，去逼近一套早已被自然选择验证过的最优解。
 
 ## 01 参数预算与稀疏激活域 (The Sparsity Regime)
@@ -100,7 +102,7 @@ $$
 
 ---
 
-### References
+<References>
 
 1.  Azevedo, F. A. C., et al. (2009). Equal numbers of neuronal and nonneuronal cells make the human brain an isometrically scaled-up primate brain. *Journal of Comparative Neurology*, 513(5), 532–541.
 2.  Buzsáki, G., & Mizuseki, K. (2014). The log-dynamic brain: how skewed distributions affect network operations. *Nature Reviews Neuroscience*, 15(4), 264–278.
@@ -112,3 +114,5 @@ $$
 8.  Dehaene, S., & Changeux, J. P. (2011). Experimental and theoretical approaches to conscious processing. *Neuron*, 70(2), 200–227.
 9.  Friston, K. (2010). The free-energy principle: a unified brain theory? *Nature Reviews Neuroscience*, 11(2), 127–138.
 10. Tsodyks, M., & Markram, H. (1997). The neural code depends on neurotransmitter release probability. *PNAS*, 94(2), 719–723.
+
+</References>

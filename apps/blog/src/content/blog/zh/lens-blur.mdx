@@ -14,6 +14,7 @@ import SamplingPattern from '@/components/lens-blur/SamplingPattern';
 import EncodingPitfall from '@/components/lens-blur/EncodingPitfall';
 import PerfChart from '@/components/lens-blur/PerfChart';
 import { CaTable, SfBenchTable, SfPipeline } from '@/components/lens-blur/Tables';
+import References from '@/components/References.astro';
 
 移动操作系统中的“毛玻璃”材质几乎都建立在同一类算法之上。Android 的窗口合成器 SurfaceFlinger 默认使用 Dual Kawase 模糊的一个变体（`KawaseBlurDualFilterV2`）：先把画面降到低分辨率，再反复执行少量采样的小核滤波，最后逐级放大。它极其廉价，但结果在视觉上有一种辨识度很高的“奶白感”——高光被摊平，边缘没有形状，整个画面像蒙了一层雾。
 
@@ -675,7 +676,7 @@ half4 main(float2 xy) {
 
 ---
 
-### 参考文献
+<References>
 
 1.  Potmesil, M., & Chakravarty, I. (1981). A lens and aperture camera model for synthetic image generation. *Computer Graphics (Proc. SIGGRAPH '81)*, 15(3), 297–305.
 2.  Kawase, M. (2003). Frame buffer postprocessing effects in DOUBLE-S.T.E.A.L (Wreckless). *Game Developers Conference*.
@@ -686,5 +687,7 @@ half4 main(float2 xy) {
 7.  Garcia, K. (2017). Circular separable convolution depth of field. *ACM SIGGRAPH 2017 Talks*.
 8.  McIntosh, L., Riecke, B. E., & DiPaola, S. (2012). Efficiently simulating the bokeh of polygonal apertures in a post-process depth of field shader. *Computer Graphics Forum*, 31(6), 1810–1822.
 9.  Wadhwa, N., Garg, R., Jacobs, D. E., Feldman, B. E., Kanazawa, N., Carroll, R., Movshovitz-Attias, Y., Barron, J. T., Pritch, Y., & Levoy, M. (2018). Synthetic depth-of-field with a single-camera mobile phone. *ACM Transactions on Graphics*, 37(4), Article 64.
+
+</References>
 
 此研究和 Claude 协作完成。

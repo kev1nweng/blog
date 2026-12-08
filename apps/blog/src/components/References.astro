@@ -1,0 +1,17 @@
+---
+/**
+ * A post's reference list: `<References>` around a numbered Markdown list. Renders the heading in the
+ * page's language and sets the list ragged-right (global.css, `.references`). Posts using it must be
+ * `.mdx`; the heading is added to the outline by views/Post.astro, since a component's own headings
+ * are not among those Astro collects.
+ */
+import { localeFromUrl } from '@/i18n';
+import { referencesHeading } from '@/lib/references';
+
+const { text, slug } = referencesHeading[localeFromUrl(Astro.url)];
+---
+
+<section class="references">
+	<h3 id={slug}>{text}</h3>
+	<slot />
+</section>

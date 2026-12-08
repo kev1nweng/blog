@@ -277,7 +277,7 @@
   text-wrap: balance;
 }
 
-/* Reference lists (wrapped by src/lib/references.mjs) are set ragged-right: names, years and URLs have too few break points to justify
+/* Reference lists (components/References.astro) are set ragged-right: names, years and URLs have too few break points to justify
    on a phone, where the gaps between words opened wide. */
 .prose .references :where(p, li) {
   text-align: start;

@@ -277,9 +277,9 @@
   text-wrap: balance;
 }
 
-/* Reference lists are set ragged-right: names, years and URLs have too few break points to justify
+/* Reference lists (wrapped by src/lib/references.mjs) are set ragged-right: names, years and URLs have too few break points to justify
    on a phone, where the gaps between words opened wide. */
-.prose :where(#references, #参考文献) + ol li {
+.prose .references :where(p, li) {
   text-align: start;
   hyphens: manual;
 }

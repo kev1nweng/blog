@@ -1,0 +1,402 @@
+import { PlayIcon } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Label } from '@/components/ui/label';
+import { Switch } from '@/components/ui/switch';
+import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
+import { Figure, type Lang } from '@/components/lens-blur/Figure';
+import { FluidScene, type App } from './fluid-scene';
+import { GenieGL } from './genie-gl';
+import { drag, type Key, ScriptPlayer, tap } from './script';
+
+const W = 300;
+const H = 620;
+
+function hsl(h: number, s: number, l: number) {
+	return `hsl(${h} ${s}% ${l}%)`;
+}
+
+/** The home screen: wallpaper and icon layers, sharp and blurred, the flying apps' icons left out. */
+function drawHome(apps: App[], hidden: Set<number>, dpr: number) {
+	const make = () => {
+		const c = document.createElement('canvas');
+		c.width = W * dpr;
+		c.height = H * dpr;
+		const g = c.getContext('2d')!;
+		g.scale(dpr, dpr);
+		return [c, g] as const;
+	};
+	const [wall, wg] = make();
+	const grad = wg.createLinearGradient(0, 0, W, H);
+	grad.addColorStop(0, '#5b6ee1');
+	grad.addColorStop(0.55, '#c86dd7');
+	grad.addColorStop(1, '#f6a77a');
+	wg.fillStyle = grad;
+	wg.fillRect(0, 0, W, H);
+	for (let i = 0; i < 7; i++) {
+		wg.fillStyle = `rgba(255,255,255,${0.06 + 0.03 * (i % 3)})`;
+		wg.beginPath();
+		wg.arc((i * 97) % W, (i * 173) % H, 40 + 18 * i, 0, Math.PI * 2);
+		wg.fill();
+	}
+	const [icons, ig] = make();
+	for (const a of apps) {
+		const s = a.slot;
+		const x = s.cx - s.w / 2;
+		const y = s.cy - s.h / 2;
+		const r = s.w * 0.24;
+		if (!hidden.has(a.id)) {
+			ig.fillStyle = hsl(a.hue, 70, 52);
+			ig.beginPath();
+			ig.roundRect(x, y, s.w, s.h, r);
+			ig.fill();
+			ig.fillStyle = 'white';
+			ig.font = `600 ${s.w * 0.46}px system-ui, sans-serif`;
+			ig.textAlign = 'center';
+			ig.textBaseline = 'middle';
+			ig.fillText(a.glyph, s.cx, s.cy + 1);
+		}
+	}
+	// Dock plate.
+	ig.globalCompositeOperation = 'destination-over';
+	ig.fillStyle = 'rgba(255,255,255,0.22)';
+	const dock = apps[apps.length - 1].slot;
+	ig.beginPath();
+	ig.roundRect(10, dock.cy - dock.h * 0.85, W - 20, dock.h * 1.7, 28);
+	ig.fill();
+	const blur = (src: HTMLCanvasElement) => {
+		const [c, g] = make();
+		g.setTransform(1, 0, 0, 1, 0, 0);
+		g.filter = `blur(${14 * dpr}px)`;
+		g.drawImage(src, 0, 0);
+		return c;
+	};
+	return { wall, wallBlur: blur(wall), icons, iconsBlur: blur(icons) };
+}
+
+/** An app's window content and its icon (a full-bleed square: the strip rounds the corners). */
+function drawApp(a: App, dpr: number) {
+	const c = document.createElement('canvas');
+	c.width = W * dpr;
+	c.height = H * dpr;
+	const g = c.getContext('2d')!;
+	g.scale(dpr, dpr);
+	g.fillStyle = hsl(a.hue, 30, 97);
+	g.fillRect(0, 0, W, H);
+	g.fillStyle = hsl(a.hue, 70, 52);
+	g.fillRect(0, 0, W, 120);
+	g.fillStyle = 'white';
+	g.font = '700 26px system-ui, sans-serif';
+	g.fillText(a.glyph + ' App', 20, 92);
+	for (let i = 0; i < 8; i++) {
+		const y = 150 + i * 56;
+		g.fillStyle = hsl(a.hue, 60, 80);
+		g.beginPath();
+		g.arc(40, y + 18, 16, 0, Math.PI * 2);
+		g.fill();
+		g.fillStyle = hsl(a.hue, 10, 70);
+		g.fillRect(68, y + 8, 150 - (i % 3) * 30, 9);
+		g.fillStyle = hsl(a.hue, 10, 85);
+		g.fillRect(68, y + 24, 190 - (i % 2) * 50, 7);
+	}
+	const ic = document.createElement('canvas');
+	ic.width = ic.height = 128;
+	const k = ic.getContext('2d')!;
+	k.fillStyle = hsl(a.hue, 70, 52);
+	k.fillRect(0, 0, 128, 128);
+	k.fillStyle = 'white';
+	k.font = '600 59px system-ui, sans-serif';
+	k.textAlign = 'center';
+	k.textBaseline = 'middle';
+	k.fillText(a.glyph, 64, 65);
+	return { app: c, icon: ic };
+}
+
+/** Icon centres on the demo's grid (columns 60 / 120 / 180 / 240, rows 74 / 143 / 212 / 281). */
+const SCENARIOS: { key: string; zh: string; en: string; noteZh: string; noteEn: string; keys: Key[] }[] = [
+	{
+		key: 'open-home',
+		zh: '打开，再慢慢上滑回家',
+		en: 'Open, then a slow swipe home',
+		noteZh: '窗口始终跟着手指；松手时的速度交给弹簧，落在图标上。',
+		noteEn: 'The window follows the finger; at the release its speed goes to the springs and it lands on its icon.',
+		keys: [...tap(0.1, 120, 143), ...drag([[1.1, 150, 610], [1.45, 150, 520], [1.8, 152, 400], [2.0, 154, 330]])],
+	},
+	{
+		key: 'flick',
+		zh: '快速上甩',
+		en: 'A quick flick',
+		noteZh: '同一个终点，速度不同：甩得越快，飞得越快，形变越强。',
+		noteEn: 'Same destination, different speed: the faster the flick, the faster the flight and the stronger the genie.',
+		keys: [...tap(0.1, 240, 74), ...drag([[1.1, 150, 610], [1.22, 160, 470]])],
+	},
+	{
+		key: 'cancel',
+		zh: '拖到一半又放回去',
+		en: 'Halfway up, then back down',
+		noteZh: '判决随手势变化，不在按下时就定死；往回放，窗口就回到全屏。',
+		noteEn: 'The verdict follows the hand instead of being fixed at touch-down; bring it back and the window returns.',
+		keys: [...tap(0.1, 180, 212), ...drag([[1.1, 150, 610], [1.5, 150, 450], [1.8, 150, 470], [2.1, 150, 600]])],
+	},
+	{
+		key: 'reverse',
+		zh: '飞回途中点一下，掉头',
+		en: 'Tap it on the way home: it turns around',
+		noteZh: '掉头不是新动画，而是给同一组弹簧换目标：位置和速度都连续。',
+		noteEn: 'Turning around is not a new animation, only a new target for the same springs: position and velocity stay continuous.',
+		keys: [...tap(0.1, 60, 212), ...drag([[1.1, 150, 610], [1.22, 150, 470]]), ...tap(1.42, 60, 212)],
+	},
+	{
+		key: 'interrupt-launch',
+		zh: '刚点开就上滑（打断启动）',
+		en: 'Swipe up right after the tap',
+		noteZh: '启动动画还没结束，手势就从它当前的形状和速度接手。',
+		noteEn: 'The launch has not finished; the gesture takes over from its current shape and speed.',
+		keys: [...tap(0.1, 240, 281), ...drag([[0.3, 150, 612], [0.45, 152, 520], [0.55, 155, 440]])],
+	},
+	{
+		key: 'parallel',
+		zh: '一个在落地，另一个在打开',
+		en: 'One landing while another opens',
+		noteZh: '两个窗口各自飞行、互不等待；主屏幕的缩放是第三个独立通道。',
+		noteEn: 'Two windows fly independently, neither waits; the home screen’s scale is a third independent channel.',
+		keys: [...tap(0.1, 60, 74), ...drag([[1.1, 150, 610], [1.22, 150, 470]]), ...tap(1.36, 240, 143)],
+	},
+];
+
+export default function FluidWindowDemo({ n, lang = 'zh' }: { n?: number; lang?: Lang }) {
+	const en = lang === 'en';
+	const canvasRef = useRef<HTMLCanvasElement>(null);
+	const overlayRef = useRef<HTMLCanvasElement>(null);
+	const [error, setError] = useState<string | null>(null);
+	const [slow, setSlow] = useState(false);
+	const [rows, setRows] = useState(false);
+	const [stats, setStats] = useState({ flights: 0, release: '' });
+	const slowRef = useRef(slow);
+	const rowsRef = useRef(rows);
+	slowRef.current = slow;
+	rowsRef.current = rows;
+	const [scenario, setScenario] = useState(SCENARIOS[0].key);
+	const play = useRef<(key: string) => void>(() => {});
+	const current = SCENARIOS.find((x) => x.key === scenario)!;
+
+	useEffect(() => {
+		const canvas = canvasRef.current!;
+		const overlay = overlayRef.current!;
+		const dpr = Math.min(2, window.devicePixelRatio || 1);
+		let gl: GenieGL;
+		try {
+			gl = new GenieGL(canvas);
+		} catch (e) {
+			setError(e instanceof Error ? e.message : String(e));
+			return;
+		}
+		gl.resize(W, H, dpr);
+		overlay.width = W * dpr;
+		overlay.height = H * dpr;
+		const og = overlay.getContext('2d')!;
+
+		let scene = new FluidScene(W, H);
+		// One clock for everything, advanced by at most 1/30 s per frame (a stall pauses motion, never jumps it).
+		let clock = 0;
+		let last = performance.now();
+		let raf = 0;
+		let awake = true;
+		let dragging = false;
+
+		const uploadHome = () => {
+			const h = drawHome(scene.apps, scene.hidden(), dpr);
+			gl.texture('wall', h.wall);
+			gl.texture('wallBlur', h.wallBlur);
+			gl.texture('icons', h.icons);
+			gl.texture('iconsBlur', h.iconsBlur);
+		};
+		const ensureApp = (a: App) => {
+			if (gl.has('app' + a.id)) return;
+			const t = drawApp(a, dpr);
+			gl.texture('app' + a.id, t.app);
+			gl.texture('icon' + a.id, t.icon);
+		};
+		const setup = () => {
+			scene = new FluidScene(W, H);
+			scene.onHiddenChange = () => {
+				scene.flights.forEach((f) => ensureApp(f.app));
+				uploadHome();
+			};
+			uploadHome();
+		};
+		setup();
+		let player: ScriptPlayer | null = null;
+		let scriptT0 = 0;
+		let finger: { x: number; y: number; down: boolean } | null = null;
+		let trail: { x: number; y: number; t: number }[] = [];
+		play.current = (key: string) => {
+			setup();
+			player = new ScriptPlayer(SCENARIOS.find((x) => x.key === key)!.keys);
+			scriptT0 = clock;
+			trail = [];
+			wake();
+		};
+
+		const frame = (now: number) => {
+			const dt = Math.min(1 / 30, (now - last) / 1000);
+			last = now;
+			clock += dt * (slowRef.current ? 0.25 : 1);
+			draw();
+			if (scene.busy(clock) || player || trail.length) raf = requestAnimationFrame(frame);
+			else awake = false;
+		};
+		const draw = () => {
+			const t = clock;
+			if (player) {
+				const r = player.step(t - scriptT0);
+				for (const e of r.events) {
+					if (e.type === 'down') dragging = scene.down(t, e.x, e.y);
+					else if (e.type === 'move' && dragging) scene.move(t, e.x, e.y);
+					else if (e.type === 'up' && dragging) (dragging = false), scene.up(t);
+				}
+				finger = r.finger;
+				if (finger) trail.push({ x: finger.x, y: finger.y, t });
+				if (player.done) player = null;
+			}
+			trail = trail.filter((p) => p.t > t - 0.25);
+			scene.step(t);
+			gl.clear();
+			let cover = 0;
+			for (const f of scene.flights) cover = Math.max(cover, scene.cover(f, t));
+			gl.layer('wall', 'wallBlur', 1, Math.min(1, cover * 1.4), cover * 0.51);
+			gl.layer('icons', 'iconsBlur', scene.home.at(t)[0], Math.min(1, cover * 1.4), cover * 0.51);
+			og.setTransform(dpr, 0, 0, dpr, 0, 0);
+			og.clearRect(0, 0, W, H);
+			for (const f of scene.flights) {
+				const rs = scene.rowsOf(f, t);
+				gl.window(rs, 'app' + f.app.id, 'icon' + f.app.id, scene.alpha(f, t), scene.radius(f, t));
+				if (rowsRef.current) {
+					og.strokeStyle = 'rgba(255,200,0,0.9)';
+					og.lineWidth = 1;
+					for (const r of rs) {
+						og.beginPath();
+						og.moveTo(r.x0, r.y);
+						og.lineTo(r.x1, r.y);
+						og.stroke();
+					}
+				}
+			}
+			for (const p of trail) {
+				const a = 1 - (t - p.t) / 0.25;
+				og.fillStyle = `rgba(255,255,255,${0.25 * a})`;
+				og.beginPath();
+				og.arc(p.x, p.y, 10 * a + 4, 0, Math.PI * 2);
+				og.fill();
+			}
+			if (finger) {
+				og.fillStyle = 'rgba(255,255,255,0.55)';
+				og.strokeStyle = 'rgba(0,0,0,0.35)';
+				og.lineWidth = 1.5;
+				og.beginPath();
+				og.arc(finger.x, finger.y, 16, 0, Math.PI * 2);
+				og.fill();
+				og.stroke();
+			}
+			setStats((s) => {
+				const release = scene.lastRelease ? `${scene.lastRelease.v} px/s → ${scene.lastRelease.verdict === 'home' ? (en ? 'home' : '回桌面') : en ? 'back to app' : '回到应用'}` : '';
+				return s.flights === scene.flights.length && s.release === release ? s : { flights: scene.flights.length, release };
+			});
+		};
+		const wake = () => {
+			if (awake && raf) return;
+			awake = true;
+			last = performance.now();
+			raf = requestAnimationFrame(frame);
+		};
+		raf = requestAnimationFrame(frame);
+
+		// Start the first scenario once the figure scrolls into view.
+		const io = new IntersectionObserver((es) => {
+			if (es.some((e) => e.isIntersecting)) {
+				io.disconnect();
+				play.current(SCENARIOS[0].key);
+			}
+		});
+		io.observe(canvas);
+		return () => {
+			cancelAnimationFrame(raf);
+			io.disconnect();
+			gl.dispose();
+		};
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, []);
+
+	return (
+		<Figure
+			n={n}
+			lang={lang}
+			caption={
+				en
+					? 'A fluid window in WebGL2, driven by scripted touches (the white dot). Each of the window’s 24 rows is its own set of critically damped springs; every touch, in every scenario, only gives them new targets.'
+					: 'WebGL2 实现的流体窗口，白点是脚本模拟的手指。窗口的 24 行各自是一组临界阻尼弹簧；每个情境里的每一次触摸，都只是给它们换目标。'
+			}
+		>
+			<div className="flex flex-col items-center gap-4 sm:flex-row sm:items-start sm:justify-center sm:gap-8">
+				{error ? (
+					<Alert variant="destructive" className="max-w-sm">
+						<AlertTitle>{en ? 'WebGL2 is not available' : '浏览器不支持 WebGL2'}</AlertTitle>
+						<AlertDescription>{error}</AlertDescription>
+					</Alert>
+				) : (
+					<div className="relative shrink-0 overflow-hidden rounded-[2.4rem] bg-black ring-4 ring-foreground/10" style={{ width: W, aspectRatio: `${W} / ${H}`, maxWidth: '100%' }}>
+						<canvas ref={canvasRef} className="absolute inset-0 h-full w-full" />
+						<canvas ref={overlayRef} className="pointer-events-none absolute inset-0 h-full w-full" />
+					</div>
+				)}
+				<div className="flex w-full max-w-64 flex-col gap-4 text-sm">
+					<ToggleGroup
+						value={[scenario]}
+						onValueChange={(v) => {
+							// Clicking the selected scenario again replays it.
+							const key = v[0] ?? scenario;
+							setScenario(key);
+							play.current(key);
+						}}
+						orientation="vertical"
+						variant="outline"
+						size="sm"
+						spacing={1}
+						className="w-full items-stretch"
+					>
+						{SCENARIOS.map((x) => (
+							<ToggleGroupItem key={x.key} value={x.key} className="justify-start text-left">
+								{en ? x.en : x.zh}
+							</ToggleGroupItem>
+						))}
+					</ToggleGroup>
+					<p className="text-muted-foreground text-pretty leading-relaxed">{en ? current.noteEn : current.noteZh}</p>
+					<div className="flex items-center justify-between gap-3">
+						<Label htmlFor="fw-slow">{en ? 'Slow motion ×4' : '慢放 ×4'}</Label>
+						<Switch id="fw-slow" checked={slow} onCheckedChange={setSlow} />
+					</div>
+					<div className="flex items-center justify-between gap-3">
+						<Label htmlFor="fw-rows">{en ? 'Show the rows' : '显示每一行'}</Label>
+						<Switch id="fw-rows" checked={rows} onCheckedChange={setRows} />
+					</div>
+					<div className="flex flex-wrap gap-2">
+						<Badge variant="secondary" className="tabular-nums">
+							{en ? 'Windows on screen' : '屏幕上的窗口'}: {stats.flights}
+						</Badge>
+						{stats.release && (
+							<Badge variant="outline" className="tabular-nums">
+								{en ? 'Release' : '松手'} {stats.release}
+							</Badge>
+						)}
+					</div>
+					<Button size="sm" className="w-fit" onClick={() => play.current(scenario)}>
+						<PlayIcon />
+						{en ? 'Replay' : '重播'}
+					</Button>
+				</div>
+			</div>
+		</Figure>
+	);
+}

@@ -1,8 +1,6 @@
-import { PlayIcon } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
@@ -180,6 +178,8 @@ export default function FluidWindowDemo({ n, lang = 'zh' }: { n?: number; lang?:
 	rowsRef.current = rows;
 	const [scenario, setScenario] = useState(SCENARIOS[0].key);
 	const play = useRef<(key: string) => void>(() => {});
+	const scenarioRef = useRef(scenario);
+	scenarioRef.current = scenario;
 	const current = SCENARIOS.find((x) => x.key === scenario)!;
 
 	useEffect(() => {
@@ -232,7 +232,15 @@ export default function FluidWindowDemo({ n, lang = 'zh' }: { n?: number; lang?:
 		let scriptT0 = 0;
 		let finger: { x: number; y: number; down: boolean } | null = null;
 		let trail: { x: number; y: number; t: number }[] = [];
+		// Each scenario loops: once everything has settled, it plays again after a pause.
+		let visible = false;
+		let loopTimer = 0;
+		const scheduleLoop = () => {
+			clearTimeout(loopTimer);
+			if (visible) loopTimer = window.setTimeout(() => play.current(scenarioRef.current), 1400);
+		};
 		play.current = (key: string) => {
+			clearTimeout(loopTimer);
 			setup();
 			player = new ScriptPlayer(SCENARIOS.find((x) => x.key === key)!.keys);
 			scriptT0 = clock;
@@ -246,7 +254,10 @@ export default function FluidWindowDemo({ n, lang = 'zh' }: { n?: number; lang?:
 			clock += dt * (slowRef.current ? 0.25 : 1);
 			draw();
 			if (scene.busy(clock) || player || trail.length) raf = requestAnimationFrame(frame);
-			else awake = false;
+			else {
+				awake = false;
+				scheduleLoop();
+			}
 		};
 		const draw = () => {
 			const t = clock;
@@ -314,15 +325,18 @@ export default function FluidWindowDemo({ n, lang = 'zh' }: { n?: number; lang?:
 		raf = requestAnimationFrame(frame);
 
 		// Start the first scenario once the figure scrolls into view.
+		// Play (and loop) only while the figure is on screen.
+		let started = false;
 		const io = new IntersectionObserver((es) => {
-			if (es.some((e) => e.isIntersecting)) {
-				io.disconnect();
-				play.current(SCENARIOS[0].key);
-			}
+			visible = es.some((e) => e.isIntersecting);
+			if (!visible) clearTimeout(loopTimer);
+			else if (!started) (started = true), play.current(scenarioRef.current);
+			else if (!awake) scheduleLoop();
 		});
 		io.observe(canvas);
 		return () => {
 			cancelAnimationFrame(raf);
+			clearTimeout(loopTimer);
 			io.disconnect();
 			gl.dispose();
 		};
@@ -391,10 +405,6 @@ export default function FluidWindowDemo({ n, lang = 'zh' }: { n?: number; lang?:
 							</Badge>
 						)}
 					</div>
-					<Button size="sm" className="w-fit" onClick={() => play.current(scenario)}>
-						<PlayIcon />
-						{en ? 'Replay' : '重播'}
-					</Button>
 				</div>
 			</div>
 		</Figure>

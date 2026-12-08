@@ -1,6 +1,4 @@
-import { PlayIcon } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { Button } from '@/components/ui/button';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { Figure, type Lang } from '@/components/lens-blur/Figure';
 import { plot, useCanvas } from './canvas';
@@ -36,6 +34,7 @@ export default function ReleaseDemo({ n, lang = 'zh' }: { n?: number; lang?: Lan
 		mode: 'spring' as Mode,
 		width: 1,
 		ignored: 0,
+		moved: -Infinity,
 	});
 	st.current.mode = mode;
 	const now = () => performance.now() / 1000;
@@ -101,7 +100,7 @@ export default function ReleaseDemo({ n, lang = 'zh' }: { n?: number; lang?: Lan
 	const busy = () => {
 		const s = st.current;
 		const t = now();
-		return !!s.anim || !!s.finger || !!s.script || (s.hist.length > 0 && t - s.hist[s.hist.length - 1].t < 1.6) || t - s.ignored < 0.5;
+		return !!s.anim || !!s.finger || !!s.script || t - s.moved < 1.6 || t - s.ignored < 0.5;
 	};
 
 	const [ref, kick] = useCanvas((g, w, h, ms, c) => {
@@ -130,6 +129,8 @@ export default function ReleaseDemo({ n, lang = 'zh' }: { n?: number; lang?: Lan
 		const prev = s.hist[s.hist.length - 1];
 		const v = prev && t > prev.t ? (x - prev.x) / (t - prev.t) : 0;
 		s.hist.push({ t, x, v, down: !!s.finger });
+		// The trace stays drawn until the last movement has scrolled off it.
+		if (Math.abs(v) > 1e-4) s.moved = t;
 		s.hist = s.hist.filter((p) => p.t > t - 1.6);
 
 		// Track and card.
@@ -177,14 +178,24 @@ export default function ReleaseDemo({ n, lang = 'zh' }: { n?: number; lang?: Lan
 
 	useEffect(() => {
 		const el = ref.current!;
+		// Play while on screen, and loop: once everything has settled, play again after a pause.
+		let visible = false;
+		let started = false;
+		let idleSince: number | null = null;
 		const io = new IntersectionObserver((es) => {
-			if (es.some((e) => e.isIntersecting)) {
-				io.disconnect();
-				replay();
-			}
+			visible = es.some((e) => e.isIntersecting);
+			if (visible && !started) (started = true), replay();
 		});
 		io.observe(el);
-		return () => io.disconnect();
+		const loop = window.setInterval(() => {
+			if (!visible || busy()) return void (idleSince = null);
+			idleSince ??= performance.now();
+			if (performance.now() - idleSince > 400) (idleSince = null), replay();
+		}, 200);
+		return () => {
+			io.disconnect();
+			clearInterval(loop);
+		};
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, []);
 
@@ -194,6 +205,7 @@ export default function ReleaseDemo({ n, lang = 'zh' }: { n?: number; lang?: Lan
 		s.finger = null;
 		s.x = 0.2;
 		s.hist = [];
+		s.moved = now();
 		s.script = { t0: now(), i: 0 };
 		kick();
 	};
@@ -233,14 +245,6 @@ export default function ReleaseDemo({ n, lang = 'zh' }: { n?: number; lang?: Lan
 							</ToggleGroupItem>
 						))}
 					</ToggleGroup>
-					<Button
-						size="sm"
-						variant="secondary"
-						onClick={replay}
-					>
-						<PlayIcon />
-						{en ? 'Replay' : '重播'}
-					</Button>
 				</div>
 				<canvas ref={ref} className="h-64 w-full" />
 			</div>

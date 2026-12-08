@@ -294,6 +294,11 @@
   padding-block: 0.25em;
 }
 
+/* A bare URL (reference lists) has no break opportunity of its own; narrower than it, the column scrolled sideways. */
+.prose :where(a[href]) {
+  overflow-wrap: anywhere;
+}
+
 /* On a phone a wide table scrolls inside the column, like display math. */
 @media (max-width: 40rem) {
   .prose table {

@@ -123,37 +123,47 @@ const LAYOUT = new FluidScene(W, H);
 const icon = (i: number): [number, number] => [LAYOUT.apps[i].slot.cx, LAYOUT.apps[i].slot.cy];
 const tapIcon = (t: number, i: number) => tap(t, ...icon(i));
 
+/** A 120ms flick up from the bottom edge, starting at time t. */
+const flick = (t: number, x = 150): Key[] =>
+	drag([
+		[t, x, H - 8],
+		[t + 0.06, x + 4, H - 100],
+		[t + 0.12, x + 10, H - 230],
+	]);
+
 /**
- * A random burst of fast input, new on every play: taps on icons and on whatever is in the air,
- * flicks and short drags from the bottom edge, each started 50–250ms after the last one ended.
+ * Three bursts of input faster than any animation: launches cut short at different stages; two apps
+ * opened in turn, each sent home before it lands; then every app, in a new random order each play,
+ * opened and flicked away while the ones before it are still in the air.
  */
 function chaos(): Key[] {
-	const r = (a: number, b: number) => a + Math.random() * (b - a);
 	const keys: Key[] = [];
 	let t = 0.1;
-	while (t < 6) {
-		const p = Math.random();
-		if (p < 0.38) {
-			keys.push(...tapIcon(t, Math.floor(r(0, 20))));
-			t += 0.07;
-		} else if (p < 0.72) {
-			// A flick home: 80–180ms, 120–300px up, drifting sideways.
-			const x = r(70, 230);
-			const d = r(0.08, 0.18);
-			keys.push(...drag([[t, x, H - r(6, 14)], [t + d / 2, x + r(-20, 20), H - r(60, 150)], [t + d, x + r(-50, 50), H - r(120, 300)]]));
-			t += d;
-		} else if (p < 0.86) {
-			// A short, slow drag that stops low: the window comes back.
-			const x = r(90, 210);
-			const d = r(0.2, 0.4);
-			keys.push(...drag([[t, x, H - 10], [t + d * 0.6, x + r(-30, 30), H - r(100, 200)], [t + d, x + r(-30, 30), H - r(30, 80)]]));
-			t += d;
-		} else {
-			// A tap anywhere: it may catch a window in flight.
-			keys.push(...tap(t, r(30, W - 30), r(60, H - 80)));
-			t += 0.07;
-		}
-		t += r(0.05, 0.25);
+	// 1. Launches interrupted ever earlier.
+	for (const [i, wait] of [
+		[5, 0.22],
+		[10, 0.14],
+		[2, 0.08],
+	] as const) {
+		keys.push(...tapIcon(t, i), ...flick(t + wait));
+		t += wait + 0.3;
+	}
+	t += 0.3;
+	// 2. Two apps in turn.
+	for (let k = 0; k < 6; k++) {
+		keys.push(...tapIcon(t, k % 2 ? 15 : 0), ...flick(t + 0.12, k % 2 ? 190 : 110));
+		t += 0.3;
+	}
+	t += 0.4;
+	// 3. Every app, shuffled.
+	const order = [...Array(20).keys()];
+	for (let i = order.length - 1; i > 0; i--) {
+		const j = Math.floor(Math.random() * (i + 1));
+		[order[i], order[j]] = [order[j], order[i]];
+	}
+	for (const i of order) {
+		keys.push(...tapIcon(t, i), ...flick(t + 0.09, 90 + Math.random() * 120));
+		t += 0.23;
 	}
 	return keys;
 }
@@ -209,10 +219,10 @@ const SCENARIOS: { key: string; zh: string; en: string; noteZh: string; noteEn: 
 	},
 	{
 		key: 'chaos',
-		zh: 'Chaos：随机的超高速连续操作',
-		en: 'Chaos: a random burst of fast input',
-		noteZh: '每次播放都重新随机生成：点图标、点空中的窗口、上甩、拖一下又放回，间隔只有 50–250ms。不管怎么叠，每个窗口都只是在换目标，画面不跳、不停。',
-		noteEn: 'A new random sequence on every play: taps on icons and on windows in flight, flicks, short drags put back, 50–250ms apart. However they pile up, every window only gets new targets; nothing jumps or stops.',
+		zh: 'Chaos：超高速连续操作',
+		en: 'Chaos: input faster than the motion',
+		noteZh: '先是一次比一次早地打断启动；再是两个应用交替开启、还没落地就被甩回；最后所有应用按随机顺序接连打开、甩走，许多窗口同时在空中。每个窗口都只是在换目标，画面不跳、不停。',
+		noteEn: 'First, launches cut short ever earlier; then two apps opened in turn, each flicked home before it lands; finally every app, in a random order, opened and flicked away, many windows in the air at once. Every window only gets new targets; nothing jumps or stops.',
 		keys: chaos,
 	},
 ];

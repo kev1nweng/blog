@@ -163,9 +163,16 @@ export class FluidScene {
 
 	/** Pointer down: grab the topmost window under it, else open (or reopen) the icon under it. */
 	down(t: number, x: number, y: number): boolean {
+		const app = this.apps.find((a) => {
+			const s = this.slotNow(a, t);
+			return Math.abs(x - s.cx) <= s.w * 0.65 && Math.abs(y - s.cy) <= s.h * 0.65;
+		});
 		for (let i = this.flights.length - 1; i >= 0; i--) {
 			const f = this.flights[i];
 			const m = f.mean(t);
+			// A window flying home does not shield the icons under it: tapping another app's icon
+			// launches that app, as a launcher does; only its own icon (or the window elsewhere) catches it.
+			if (f.mode === 'close' && app && app !== f.app) continue;
 			if (Math.abs(x - m.cx) <= m.w / 2 + 6 && Math.abs(y - m.cy) <= m.h / 2 + 6) {
 				// Bring it to the front and hand its rows to the finger.
 				this.flights.splice(i, 1);
@@ -181,10 +188,6 @@ export class FluidScene {
 			this.grabFlight(front, t, x, y);
 			return true;
 		}
-		const app = this.apps.find((a) => {
-			const s = this.slotNow(a, t);
-			return Math.abs(x - s.cx) <= s.w * 0.65 && Math.abs(y - s.cy) <= s.h * 0.65;
-		});
 		if (!app) return false;
 		const f = new Flight(app, this.slotNow(app, t));
 		this.flights.push(f);

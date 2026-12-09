@@ -7,6 +7,7 @@ import { hasReferences, referencesHeading } from '@/lib/references';
 import { badgeVariants } from '@/components/ui/badge';
 import { buttonVariants } from '@/components/ui/button';
 import { Separator } from '@/components/ui/separator';
+import { cn } from '@/lib/utils';
 import { formatDate, languageTag, t, type Locale } from '@/i18n';
 import Base from '@/layouts/Base.astro';
 import { postLocale, postUrl, readingTime, tagUrl, type Post } from '@/lib/posts';
@@ -43,7 +44,8 @@ const { title, description, pubDate, updatedDate, tags, cover, coverAlt } = post
 const canonical = new URL(postUrl(post), Astro.site).href;
 const share = cover ? await getImage({ src: cover, width: 1200, format: 'jpg' }) : undefined;
 const shareImage = share && { src: share.src, alt: coverAlt, width: Number(share.attributes.width), height: Number(share.attributes.height) };
-const fab = [buttonVariants({ variant: 'outline', size: 'icon-lg' }), 'rounded-full bg-background/80 shadow-lg backdrop-blur-lg transition-[opacity,translate,background-color]'];
+/** Merged so the faint border and the frosted background win over the button's own border-transparent and dark:bg-transparent. */
+const fab = cn(buttonVariants({ variant: 'outline', size: 'icon-lg' }), 'rounded-full border-border bg-background/80 dark:bg-background/60 shadow-lg backdrop-blur-lg transition-[opacity,translate,background-color]');
 const neighbours = [
 	{ post: newer, label: text.newer, side: 'start' },
 	{ post: older, label: text.older, side: 'end' },
